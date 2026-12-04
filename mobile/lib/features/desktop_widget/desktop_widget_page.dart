@@ -516,23 +516,9 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
             if (_adding)
               Row(
                 children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _input,
-                      autofocus: true,
-                      textInputAction: TextInputAction.done,
-                      decoration: const InputDecoration(
-                        hintText: '添加到今天',
-                        isDense: true,
-                      ),
-                      onSubmitted: (value) => _addTask(app, value),
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.check, size: 18),
-                    visualDensity: VisualDensity.compact,
-                    onPressed: () => _addTask(app, _input.text),
-                  ),
+                  Expanded(child: _quickAddField(app)),
+                  const SizedBox(width: 6),
+                  _quickAddConfirm(app),
                 ],
               )
             else
@@ -551,6 +537,77 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
           ],
         );
       },
+    );
+  }
+
+  /// 卡片内的快速添加输入框。主题里那套表单样式是按整页表单调的：上下各
+  /// 16pt 内边距 + 16pt 提示文字 + 16 半径填充底，落到 340pt 宽的卡片里就是
+  /// 一块 56pt 高的黑砖，比整个列表还抢眼。这里单独收一套小号样式：约 30pt
+  /// 高、12.5pt 文字、9 半径，底色用半透明前景色叠在玻璃上，而不是实心色块。
+  Widget _quickAddField(AppState app) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final radius = BorderRadius.circular(9);
+    return TextField(
+      controller: _input,
+      autofocus: true,
+      cursorHeight: 15,
+      style: text.bodySmall?.copyWith(
+        color: scheme.onSurface,
+        fontSize: 12.5,
+        height: 1.3,
+      ),
+      textInputAction: TextInputAction.done,
+      onSubmitted: (value) => _addTask(app, value),
+      decoration: InputDecoration(
+        hintText: '添加到今天',
+        isDense: true,
+        filled: true,
+        // 半透明叠加：烟熏玻璃上一层实心深灰会显得又重又假。
+        fillColor: scheme.onSurface.withValues(alpha: 0.08),
+        hintStyle: text.bodySmall?.copyWith(
+          color: scheme.onSurfaceVariant.withValues(alpha: 0.85),
+          fontSize: 12.5,
+        ),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        border: OutlineInputBorder(
+          borderRadius: radius,
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: radius,
+          borderSide: BorderSide(
+            color: scheme.outlineVariant.withValues(alpha: 0.28),
+          ),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: radius,
+          borderSide: BorderSide(color: scheme.primary.withValues(alpha: 0.7)),
+        ),
+      ),
+    );
+  }
+
+  /// 回车之外的第二入口。30×30 主色小方块，跟输入框同高、同圆角；默认的
+  /// IconButton（主题里 minimumSize 40×40）会把这一行重新撑成一块大按钮。
+  Widget _quickAddConfirm(AppState app) {
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      width: 30,
+      height: 30,
+      child: IconButton(
+        tooltip: '添加到今天',
+        onPressed: () => _addTask(app, _input.text),
+        padding: EdgeInsets.zero,
+        iconSize: 16,
+        icon: const Icon(Icons.check),
+        style: IconButton.styleFrom(
+          backgroundColor: scheme.primary,
+          foregroundColor: scheme.onPrimary,
+          minimumSize: const Size(30, 30),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+        ),
+      ),
     );
   }
 

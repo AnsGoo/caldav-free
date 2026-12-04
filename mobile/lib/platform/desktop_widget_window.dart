@@ -1,8 +1,10 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:screen_retriever/screen_retriever.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../data/db/local_store.dart';
@@ -65,6 +67,12 @@ abstract class DesktopWindowAdapter {
   Future<void> apply(DesktopWindowStyle style);
   Future<Offset> getPosition();
   Future<Size> getSize();
+
+  /// 窗口所在显示器的工作区（已扣掉菜单栏与程序坞/任务栏），坐标系与
+  /// [apply] 的 position 一致（原点在主屏左上角）。用于把从组件放大的
+  /// 完全模式窗口摆回可见区域。拿不到时返回 null，调用方退化成「不动位置」。
+  Future<Rect?> getWorkArea();
+
   Future<void> startDragging();
   Future<void> startResizing(ResizeEdge edge);
 
@@ -201,6 +209,58 @@ class WindowManagerAdapter implements DesktopWindowAdapter {
     // jumps to the full app while the widget is pinned.
     await setLocked(locked: false, minSize: _appMinSize, maxSize: _appMaxSize);
     await windowManager.setSize(style.size);
+    // Size first, position second: setSize keeps the old origin, so a resize
+    // alone would drag the grown window off the bottom-right corner. The
+    // explicit position is what puts the full app back inside the screen.
+    if (style.position != null) {
+      await windowManager.setPosition(style.position!);
+    }
+  }
+
+  @override
+  Future<Rect?> getWorkArea() async {
+    try {
+      final position = await windowManager.getPosition();
+      final size = await windowManager.getSize();
+      final center = position + Offset(size.width / 2, size.height / 2);
+      final displays = await screenRetriever.getAllDisplays();
+      final areas = displays
+          .map(_displayArea)
+          .whereType<Rect>()
+          .toList(growable: false);
+      if (areas.isEmpty) return null;
+      for (final area in areas) {
+        if (area.contains(center)) return area;
+      }
+      // Multi-display pick failed (e.g. the window straddles two screens):
+      // fall back to the primary display so the window still has a home.
+      return _displayArea(await screenRetriever.getPrimaryDisplay()) ??
+          areas.first;
+    } catch (error) {
+      debugPrint('desktop widget work area failed: $error');
+      return null;
+    }
+  }
+
+  /// Visible frame of one display in the same top-left space as
+  /// `window_manager`'s positions. Both plugins compute it from
+  /// `NSScreen.screens[0].height` (macOS) / rcWork (Windows), so they agree.
+  static Rect? _displayArea(Display display) {
+    final visiblePosition = display.visiblePosition;
+    final visibleSize = display.visibleSize;
+    if (visiblePosition != null &&
+        visibleSize != null &&
+        visibleSize.width > 0 &&
+        visibleSize.height > 0) {
+      return Rect.fromLTWH(
+        visiblePosition.dx,
+        visiblePosition.dy,
+        visibleSize.width,
+        visibleSize.height,
+      );
+    }
+    if (display.size.width <= 0 || display.size.height <= 0) return null;
+    return Offset.zero & display.size;
   }
 
   @override
@@ -260,6 +320,9 @@ class NoopDesktopWindowAdapter implements DesktopWindowAdapter {
   Future<Size> getSize() async => DesktopWidgetController.defaultAppSize;
 
   @override
+  Future<Rect?> getWorkArea() async => null;
+
+  @override
   Future<void> startDragging() async {}
 
   @override
@@ -311,6 +374,10 @@ class DesktopWidgetController extends ChangeNotifier {
 
   static const modeKey = 'desktop_widget_mode';
   static const positionKey = 'desktop_widget_position';
+
+  /// 完全模式窗口的位置。跟 [positionKey]（组件卡片的位置）分开存：
+  /// 两者尺寸差 3 倍，共用一份坐标必然有一边贴到屏幕角上。
+  static const appPositionKey = 'desktop_widget_app_position';
   static const appSizeKey = 'desktop_widget_app_size';
   static const widgetSizeKey = 'desktop_widget_size';
   static const pinnedKey = 'desktop_widget_pinned';
@@ -438,7 +505,13 @@ class DesktopWidgetController extends ChangeNotifier {
     try {
       await _adapter.ensureInitialized();
       await _adapter.ensureReady();
-      await _apply(restorePosition: true);
+      if (isWidgetMode) {
+        await _apply(restorePosition: true);
+      } else {
+        // 完全模式的旧位置可能来自一块已经拔掉的显示器，启动时若不收回
+        // 可见区域，窗口会整块落在屏幕外（用户既看不到也拖不回来）。
+        await _apply(position: await fullAppPosition(centerWhenUnknown: false));
+      }
       // A pin survives restarts, so re-freeze the restored window.
       if (isWidgetMode && isPinned) await _lock();
     } catch (error) {
@@ -491,10 +564,17 @@ class DesktopWidgetController extends ChangeNotifier {
     notifyListeners();
     try {
       if (value) {
+        // Leaving the full app: remember both the size and the spot it was at,
+        // so opening it again does not strand it in the card's corner.
         final size = await _adapter.getSize();
+        final position = await _adapter.getPosition();
         await _store.putMeta(
           appSizeKey,
           '${size.width.toInt()},${size.height.toInt()}',
+        );
+        await _store.putMeta(
+          appPositionKey,
+          '${position.dx.toInt()},${position.dy.toInt()}',
         );
       } else {
         final position = await _adapter.getPosition();
@@ -514,7 +594,15 @@ class DesktopWidgetController extends ChangeNotifier {
           maxSize: _appMaxSize,
         );
       }
-      await _apply(restorePosition: value);
+      if (value) {
+        await _apply(restorePosition: true);
+      } else {
+        // The card is 340x268; growing it in place keeps that top-left corner
+        // as the anchor, so the app ends up off-centre and half of it hangs
+        // outside the screen (under the menu bar/Dock). Give the full app its
+        // own position instead of inheriting the card's.
+        await _apply(position: await fullAppPosition());
+      }
       // Glass on/off must land in the same switch as the window shape,
       // otherwise the widget shows a transparent window over an opaque app
       // background for a frame, or the reverse when leaving.
@@ -565,29 +653,60 @@ class DesktopWidgetController extends ChangeNotifier {
     );
   }
 
-  Future<void> _apply({required bool restorePosition}) async {
-    Offset? position;
-    if (restorePosition) {
-      position = _readOffset(await _store.metaValue(positionKey));
+  Future<void> _apply({bool restorePosition = false, Offset? position}) async {
+    Offset? target = position;
+    if (target == null && restorePosition) {
+      // Each mode keeps its own coordinates: restoring the card's corner as
+      // the app's origin is exactly the bug this split fixes.
+      target = _readOffset(
+        await _store.metaValue(isWidgetMode ? positionKey : appPositionKey),
+      );
     }
-    Size size;
+    final size = await _targetSize();
     Size? minSize;
     Size? maxSize;
     if (isWidgetMode) {
-      size = _readWidgetSize(await _store.metaValue(widgetSizeKey));
       minSize = minWidgetSize;
       maxSize = maxWidgetSize;
-    } else {
-      size = _readSize(await _store.metaValue(appSizeKey));
     }
     await _adapter.apply(
       DesktopWindowStyle(
         widgetMode: isWidgetMode,
         size: size,
-        position: position,
+        position: target,
         minSize: minSize,
         maxSize: maxSize,
       ),
+    );
+  }
+
+  Future<Size> _targetSize() async => isWidgetMode
+      ? _readWidgetSize(await _store.metaValue(widgetSizeKey))
+      : _readSize(await _store.metaValue(appSizeKey));
+
+  /// 完全模式窗口应该出现的位置。优先回到上次完全模式所在的位置（用户
+  /// 自己拖过就尊重它），没有记录或记录已经越界时落在工作区正中。
+  /// [centerWhenUnknown] 传 false 表示「没有记录就别动窗口」——启动时系统
+  /// 已经给了一个位置，没必要强行搬到中间。
+  Future<Offset?> fullAppPosition({bool centerWhenUnknown = true}) async {
+    final saved = _readOffset(await _store.metaValue(appPositionKey));
+    final area = await _adapter.getWorkArea();
+    if (area == null) return saved;
+    if (saved == null && !centerWhenUnknown) return null;
+    return fitInside(await _targetSize(), area, preferred: saved);
+  }
+
+  /// 把 [size] 的窗口摆进 [area]，同时保证整窗可见。[preferred] 为 null 时
+  /// 居中，传入但越界时贴边收进来（多显示器拔掉、分辨率先变小都会走到）。
+  @visibleForTesting
+  static Offset fitInside(Size size, Rect area, {Offset? preferred}) {
+    final width = math.min(size.width, area.width);
+    final height = math.min(size.height, area.height);
+    final dx = preferred?.dx ?? area.left + (area.width - width) / 2;
+    final dy = preferred?.dy ?? area.top + (area.height - height) / 2;
+    return Offset(
+      dx.clamp(area.left, area.right - width),
+      dy.clamp(area.top, area.bottom - height),
     );
   }
 

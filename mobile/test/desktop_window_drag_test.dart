@@ -50,6 +50,9 @@ class _DragAdapter implements DesktopWindowAdapter {
   Future<Size> getSize() async => DesktopWidgetController.defaultAppSize;
 
   @override
+  Future<Rect?> getWorkArea() async => null;
+
+  @override
   Future<void> startDragging() async => dragCount++;
 
   @override

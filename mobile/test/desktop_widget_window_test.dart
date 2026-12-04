@@ -13,6 +13,7 @@ class _FakeAdapter implements DesktopWindowAdapter {
   ResizeEdge? lastResizeEdge;
   Offset position = const Offset(200, 150);
   Size size = const Size(900, 700);
+  Rect? workArea;
   bool resizeSupported = true;
   bool contentDrag = false;
   bool? locked;
@@ -24,6 +25,9 @@ class _FakeAdapter implements DesktopWindowAdapter {
 
   @override
   bool get dragsFromContent => contentDrag;
+
+  @override
+  Future<Rect?> getWorkArea() async => workArea;
 
   @override
   Future<void> ensureInitialized() async {
@@ -104,6 +108,9 @@ class _ThrowingApplyAdapter implements DesktopWindowAdapter {
 
   @override
   Future<Size> getSize() async => const Size(900, 700);
+
+  @override
+  Future<Rect?> getWorkArea() async => null;
 
   @override
   Future<void> startDragging() async {}
@@ -584,6 +591,154 @@ void main() {
       expect(
         adapter.glassFrost,
         closeTo(DesktopWidgetController.minFrost, 0.001),
+      );
+    });
+  });
+
+  group('leaving the widget places the full app', () {
+    // 1440x900 的屏幕，顶部 25pt 菜单栏，没有程序坞。工作区因此从 y=25 起。
+    const workArea = Rect.fromLTWH(0, 25, 1440, 875);
+
+    test('centers the app when it was never open in full mode', () async {
+      final store = LocalStore.memory();
+      final adapter = _FakeAdapter()
+        ..size = const Size(340, 268)
+        // 卡片贴着屏幕右下角：原地放大就会有一大半挂在屏幕外。
+        ..position = const Offset(1080, 620)
+        ..workArea = workArea;
+      final controller = DesktopWidgetController(
+        store,
+        adapter: adapter,
+        enabled: true,
+      )..isWidgetMode = true;
+
+      await controller.setWidgetMode(false);
+
+      final style = adapter.styles.last;
+      expect(style.widgetMode, isFalse);
+      expect(style.size, DesktopWidgetController.defaultAppSize);
+      // 默认 1100x760 在 1440x875 的工作区正中：x=(1440-1100)/2，
+      // y=25+(875-760)/2。左上角不再是卡片的 (1080,620)。
+      expect(style.position, const Offset(170, 82.5));
+      // 卡片自己的位置仍然留给组件模式下次使用。
+      expect(
+        await store.metaValue(DesktopWidgetController.positionKey),
+        '1080,620',
+      );
+    });
+
+    test('returns to the spot the full app was left at', () async {
+      final store = LocalStore.memory();
+      final adapter = _FakeAdapter()
+        ..size = const Size(900, 700)
+        ..position = const Offset(120, 90)
+        ..workArea = workArea;
+      final controller = DesktopWidgetController(
+        store,
+        adapter: adapter,
+        enabled: true,
+      );
+
+      await controller.setWidgetMode(true);
+      expect(
+        await store.metaValue(DesktopWidgetController.appPositionKey),
+        '120,90',
+      );
+      expect(
+        await store.metaValue(DesktopWidgetController.appSizeKey),
+        '900,700',
+      );
+
+      // 用户把卡片拖到了另一头。
+      adapter.position = const Offset(1090, 610);
+      await controller.setWidgetMode(false);
+
+      // 完全模式回到自己原来的位置，而不是跟着卡片跑。
+      expect(adapter.styles.last.position, const Offset(120, 90));
+      expect(adapter.styles.last.size, const Size(900, 700));
+    });
+
+    test('pulls a remembered spot back inside the work area', () async {
+      final store = LocalStore.memory();
+      await store.putMeta(DesktopWidgetController.appSizeKey, '900,700');
+      // 记录来自以前那块更大的显示器，现在已经越界。
+      await store.putMeta(
+        DesktopWidgetController.appPositionKey,
+        '1350,900',
+      );
+      final adapter = _FakeAdapter()
+        ..size = const Size(340, 268)
+        ..workArea = workArea;
+      final controller = DesktopWidgetController(
+        store,
+        adapter: adapter,
+        enabled: true,
+      )..isWidgetMode = true;
+
+      await controller.setWidgetMode(false);
+
+      // 右边缘 1440-900=540，下边缘 25+875-700=200。
+      expect(adapter.styles.last.position, const Offset(540, 200));
+    });
+
+    test('fitInside handles a window larger than the work area', () {
+      const tinyArea = Rect.fromLTWH(0, 25, 800, 600);
+      final position = DesktopWidgetController.fitInside(
+        const Size(1100, 760),
+        tinyArea,
+      );
+      // 放不下时贴左上角，至少标题栏可见，用户可以自己放大/移动。
+      expect(position, const Offset(0, 25));
+    });
+
+    test('fitInside keeps an already visible spot untouched', () {
+      final position = DesktopWidgetController.fitInside(
+        const Size(900, 700),
+        workArea,
+        preferred: const Offset(300, 100),
+      );
+      expect(position, const Offset(300, 100));
+    });
+
+    test('startup pulls an off-screen full-app spot back on screen', () async {
+      final store = LocalStore.memory();
+      await store.putMeta(DesktopWidgetController.appSizeKey, '900,700');
+      // 上次停在一块已经拔掉的外接屏上。
+      await store.putMeta(
+        DesktopWidgetController.appPositionKey,
+        '1500,40',
+      );
+      final adapter = _FakeAdapter()..workArea = workArea;
+      final controller = DesktopWidgetController(
+        store,
+        adapter: adapter,
+        enabled: true,
+      );
+
+      await controller.initialize();
+      await controller.applyWindowStateAfterFirstFrame();
+
+      expect(adapter.styles.single.widgetMode, isFalse);
+      expect(adapter.styles.single.position, const Offset(540, 40));
+    });
+
+    test('startup leaves an unknown full-app spot to the system', () async {
+      final store = LocalStore.memory();
+      final adapter = _FakeAdapter()..workArea = workArea;
+      final controller = DesktopWidgetController(
+        store,
+        adapter: adapter,
+        enabled: true,
+      );
+
+      await controller.initialize();
+      await controller.applyWindowStateAfterFirstFrame();
+
+      // 没有历史位置就别乱搬窗口，交给系统给的默认位置。
+      expect(adapter.styles.single.position, isNull);
+      expect(
+        adapter.styles.single.size,
+        DesktopWidgetController.defaultAppSize,
       );
     });
   });

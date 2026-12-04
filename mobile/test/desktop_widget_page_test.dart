@@ -48,6 +48,9 @@ class _Adapter implements DesktopWindowAdapter {
   Future<Size> getSize() async => DesktopWidgetController.defaultAppSize;
 
   @override
+  Future<Rect?> getWorkArea() async => null;
+
+  @override
   Future<void> startDragging() async {}
 
   @override
@@ -284,6 +287,23 @@ void main() {
     await tester.tap(find.byTooltip('打开完整应用'));
     await tester.pumpAndSettle();
     expect(mode.isWidgetMode, isFalse);
+  });
+
+  testWidgets('quick add field stays compact inside the card', (tester) async {
+    await _pumpCard(tester);
+
+    await tester.tap(find.text('快速添加'));
+    await tester.pumpAndSettle();
+
+    // 主题里的表单样式（上下各 16pt 内边距 + 16pt 提示文字）是按整页表单
+    // 调的，直接搬进卡片会撑成 56pt 高的黑砖。这里锁死行高，防止回退。
+    final field = tester.getSize(find.byType(TextField));
+    expect(field.height, lessThan(36));
+    expect(field.width, greaterThan(150));
+
+    final confirm = tester.getSize(find.byTooltip('添加到今天'));
+    expect(confirm.height, lessThan(34));
+    expect(confirm.width, lessThan(34));
   });
 
   testWidgets('starting focus in the widget runs the shared timer in place', (

@@ -6,6 +6,7 @@ import 'package:window_manager/window_manager.dart';
 
 import '../../app_state.dart';
 import '../../core/models.dart';
+import '../../design/app_theme.dart';
 import '../../platform/desktop_widget_window.dart';
 
 /// Compact always-on-top surface. It shares the same AppState and repositories
@@ -44,17 +45,16 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
     windowManager.addListener(this);
   }
 
-  /// 磨砂玻璃的材质（亮/暗）要跟随应用主题，而不是系统外观：应用被强制
-  /// 成深色时，窗口背后那层不能用浅色磨砂。
-  bool? _lastDark;
+  /// 窗口背后是深色烟熏玻璃（hudWindow + darkAqua），固定深色，不跟随应用
+  /// 主题切换。这里只保证进入页面时把玻璃状态同步一次。
+  bool _glassSynced = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    if (dark == _lastDark) return;
-    _lastDark = dark;
-    context.read<DesktopWidgetController>().syncGlass(dark: dark);
+    if (_glassSynced) return;
+    _glassSynced = true;
+    context.read<DesktopWidgetController>().syncGlass(dark: true);
   }
 
   @override
@@ -79,6 +79,19 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
 
   @override
   Widget build(BuildContext context) {
+    final mode = context.watch<DesktopWidgetController>();
+    if (!mode.supportsNativeGlass) return _buildCard(context);
+    // 窗口背后是深色烟熏玻璃：卡片内容必须固定用深色主题，浅色文字才在
+    // 烟熏底上读得清。Builder 提供一层新的 context，让下面所有
+    // Theme.of(context) 都读到这里的深色主题。
+    final accent = parseAccent(context.watch<AppState>().accent);
+    return Theme(
+      data: buildAppTheme(Brightness.dark, accent: accent),
+      child: Builder(builder: _buildCard),
+    );
+  }
+
+  Widget _buildCard(BuildContext context) {
     final app = context.watch<AppState>();
     final mode = context.watch<DesktopWidgetController>();
     final theme = Theme.of(context);

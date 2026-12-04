@@ -7,6 +7,7 @@ import 'package:caldav_free/data/habits/habit_api.dart';
 import 'package:caldav_free/data/habits/habit_store.dart';
 import 'package:caldav_free/data/session/credentials.dart';
 import 'package:caldav_free/data/tasks_repository.dart';
+import 'package:caldav_free/design/app_theme.dart';
 import 'package:caldav_free/features/desktop_widget/desktop_widget_page.dart';
 import 'package:caldav_free/platform/desktop_widget_window.dart';
 import 'package:flutter/material.dart';
@@ -77,6 +78,7 @@ class _CardFixture {
 Future<_CardFixture> _pumpCard(
   WidgetTester tester, {
   bool glassy = true,
+  Brightness appBrightness = Brightness.dark,
 }) async {
   final store = LocalStore.memory();
   final app = AppState(
@@ -103,8 +105,11 @@ Future<_CardFixture> _pumpCard(
         ChangeNotifierProvider<AppState>.value(value: app),
         ChangeNotifierProvider<DesktopWidgetController>.value(value: mode),
       ],
-      child: const MaterialApp(
-        home: Scaffold(
+      child: MaterialApp(
+        // 默认按生产环境的深色应用壳来跑；需要验证「卡片内主题覆盖」的用例
+        // 会显式传浅色壳，这样才能区分覆盖有没有生效。
+        theme: buildAppTheme(appBrightness),
+        home: const Scaffold(
           body: SizedBox(width: 340, height: 268, child: DesktopWidgetPage()),
         ),
       ),
@@ -569,7 +574,9 @@ void main() {
     testWidgets('on macOS the root layer is clear so the native frost shows', (
       tester,
     ) async {
-      final fixture = await _pumpCard(tester);
+      // 用浅色应用壳来跑：深色烟熏玻璃要求卡片内固定深色主题，只有外层是
+      // 浅色时这条断言才证明得了「内部覆盖」确实生效。
+      final fixture = await _pumpCard(tester, appBrightness: Brightness.light);
       expect(fixture.mode.supportsNativeGlass, isTrue);
 
       final surface = tester.widget<Material>(
@@ -592,6 +599,18 @@ void main() {
       // No BackdropFilter: Flutter cannot sample what is behind the window, so
       // it would only darken the card.
       expect(find.byType(BackdropFilter), findsNothing);
+
+      // 深色烟熏玻璃：外层可以是任意主题，卡片内部必须是深色，白字才读得清。
+      expect(
+        Theme.of(tester.element(find.byType(DesktopWidgetPage))).brightness,
+        Brightness.light,
+      );
+      expect(
+        Theme.of(
+          tester.element(find.byKey(const ValueKey('desktop-widget-card'))),
+        ).brightness,
+        Brightness.dark,
+      );
     });
 
     testWidgets('without native glass the fallback stays opaque', (
@@ -607,6 +626,13 @@ void main() {
       // would expose the raw desktop, so the app keeps its own opaque backing.
       expect(surface.color!.a, 1.0);
       expect(find.byType(BackdropFilter), findsNothing);
+      // 没有原生玻璃时卡片沿用外层主题（深色应用壳），不额外切主题。
+      expect(
+        Theme.of(
+          tester.element(find.byKey(const ValueKey('desktop-widget-card'))),
+        ).brightness,
+        Brightness.dark,
+      );
 
       await fixture.mode.setWidgetOpacity(0);
       await tester.pump();

@@ -84,6 +84,9 @@ abstract class DesktopWindowAdapter {
   /// Turns the window's frosted backdrop on (widget mode) or restores the
   /// opaque system window (full app). [frost] is 0.05..1.0: higher means a
   /// denser blur, so the wallpaper dissolves into light instead of details.
+  /// [dark] is still carried over the channel, but the runner now always renders
+  /// a light glass: a dark material over a dark wallpaper is indistinguishable
+  /// from an opaque black panel. The flag stays for a future dark-glass option.
   Future<void> setWidgetGlass({
     required bool enabled,
     required double frost,
@@ -323,9 +326,14 @@ class DesktopWidgetController extends ChangeNotifier {
   static const minWidgetOpacity = 0.0;
   static const maxWidgetOpacity = 1.0;
 
-  /// Frost density floor. The blur is raised with transparency so the fully
-  /// transparent card never shows wallpaper detail — only soft light.
+  /// 磨砂浓度下限（卡片实心时的值）。**不能低于 ~0.8**：NSVisualEffectView
+  /// 的 alphaValue 不是「透明度」旋钮，低于它时模糊会整体塌掉、直接露出
+  /// 原始桌面（实测 0.4 时桌面文件名、图标缩略图都清晰可读）。所以磨砂只在
+  /// 0.45..1.0 之间随实心度变化，可见区间其实只有接近 1.0 的那一小段。
   static const minFrost = 0.45;
+
+  /// 100% 透明时的磨砂值：必须是满强度，否则壁纸原图会露出来。
+  static const maxFrost = 1.0;
 
   static const widgetSize = Size(340, 268);
   static const minWidgetSize = Size(260, 200);
@@ -348,16 +356,19 @@ class DesktopWidgetController extends ChangeNotifier {
   /// What the slider shows: 0% = solid card, 100% = fully see-through card.
   double get widgetTransparency => 1.0 - widgetOpacity;
 
-  /// Frost density handed to the native backdrop: it rises with transparency
-  /// so the most see-through setting is also the least recognisable wallpaper.
-  double get widgetFrost => minFrost + (1.0 - minFrost) * widgetTransparency;
+  /// 交给原生玻璃的磨砂浓度：越透明越浓，保证 100% 透明时壁纸只剩光斑、
+  /// 绝不露出原图（alphaValue 偏低会直接让模糊失效，见 [minFrost]）。
+  double get widgetFrost =>
+      minFrost + (maxFrost - minFrost) * widgetTransparency;
 
   /// macOS draws a real frosted backdrop behind the window, so a transparent
   /// card is genuinely see-through. Elsewhere the card blends with an opaque
   /// in-app backing instead.
   bool get supportsNativeGlass => _adapter.supportsNativeGlass;
 
-  bool _dark = false;
+  /// 玻璃外观。默认深色烟熏：浅色材质在深色壁纸上是一块乳白板，暗色材质
+  /// 才能把壁纸颜色「透」出来，同时细节仍然被模糊掉。
+  bool _dark = true;
 
   bool get enabled => _enabled;
 
@@ -397,8 +408,9 @@ class DesktopWidgetController extends ChangeNotifier {
     await syncGlass();
   }
 
-  /// Pushes the frosted-backdrop state to the runner. [dark] follows the app
-  /// theme (it picks the blur material), not the system appearance.
+  /// Pushes the frosted-backdrop state to the runner. [dark] picks the vibrancy
+  /// material (dark smoked glass vs light milky glass); the card theme follows
+  /// the same choice so text keeps contrast.
   Future<void> syncGlass({bool? dark}) async {
     if (!_enabled) return;
     if (dark != null) _dark = dark;
@@ -423,12 +435,21 @@ class DesktopWidgetController extends ChangeNotifier {
   /// Must be called after the first frame, when the native window exists.
   Future<void> applyWindowStateAfterFirstFrame() async {
     if (!_enabled) return;
-    await _adapter.ensureInitialized();
-    await _adapter.ensureReady();
-    await _apply(restorePosition: true);
+    try {
+      await _adapter.ensureInitialized();
+      await _adapter.ensureReady();
+      await _apply(restorePosition: true);
+      // A pin survives restarts, so re-freeze the restored window.
+      if (isWidgetMode && isPinned) await _lock();
+    } catch (error) {
+      // 形状是装饰性的：它失败也不能把玻璃一起跳过。之前两步写在同一个
+      // try 之外，window_manager 在形状那一步出错时 syncGlass 永远执行不到，
+      // 窗口就一直停在不透明状态，滑块怎么拖都没反应。
+      debugPrint('desktop widget window apply failed: $error');
+    }
+    // 形状必须在玻璃之前：setAsFrameless() 内部会把 isOpaque 置回 true，
+    // 反过来的话刚设好的透明会被它覆盖。
     await syncGlass();
-    // A pin survives restarts, so re-freeze the restored window.
-    if (isWidgetMode && isPinned) await _lock();
   }
 
   Future<void> setPinned(bool value) async {

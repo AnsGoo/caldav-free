@@ -573,9 +573,12 @@ void main() {
       controller.isWidgetMode = true;
       await controller.setWidgetOpacity(0);
       expect(adapter.glassEnabled, isTrue);
-      // 100% transparency is the densest frost: the wallpaper must stay
-      // unrecognisable, otherwise the text is unreadable.
-      expect(adapter.glassFrost, closeTo(1.0, 0.001));
+      // 100% 透明必须是满强度磨砂：alphaValue 一低，原生模糊会整体失效，
+      // 桌面原图（文件名、图标）就直接露出来了，比不透明更难看。
+      expect(
+        adapter.glassFrost,
+        closeTo(DesktopWidgetController.maxFrost, 0.001),
+      );
 
       await controller.setWidgetOpacity(1);
       expect(

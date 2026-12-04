@@ -32,6 +32,14 @@ class _CalDavAppState extends State<CalDavApp> with WidgetsBindingObserver {
   }
 
   @override
+  void reassemble() {
+    super.reassemble();
+    // Hot reload rebuilds the tree but never reruns startup, so the native
+    // window would keep its old shape/size. Re-apply it on every hot reload.
+    widget.onReady?.call();
+  }
+
+  @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();

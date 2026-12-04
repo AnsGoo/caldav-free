@@ -434,9 +434,7 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 2),
-                Center(child: ring),
-                const SizedBox(height: 2),
+                const SizedBox(height: 4),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
@@ -445,6 +443,8 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage> {
                     _stat(context, '${stats.goal}', '目标'),
                   ],
                 ),
+                const Spacer(),
+                Center(child: ring),
                 const Spacer(),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,

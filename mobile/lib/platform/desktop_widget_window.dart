@@ -28,6 +28,12 @@ DesktopWidgetController? watchDesktopWidgetController(BuildContext context) {
   }
 }
 
+/// Bounds of the full application window. The maximum is a large but positive
+/// value because the plugin's native layers ignore negative maxima, and the
+/// widget's own small cap must be lifted when returning to the full app.
+const _appMinSize = Size(640, 480);
+const _appMaxSize = Size(8192, 8192);
+
 /// The two window shapes used by the desktop widget on Windows and macOS.
 class DesktopWindowStyle {
   const DesktopWindowStyle({
@@ -60,6 +66,14 @@ abstract class DesktopWindowAdapter {
   Future<Size> getSize();
   Future<void> startDragging();
   Future<void> startResizing(ResizeEdge edge);
+
+  /// Freezes the window in place: no dragging and no edge resizing. The size
+  /// bounds are frozen together by passing the same value twice.
+  Future<void> setLocked({
+    required bool locked,
+    required Size minSize,
+    required Size maxSize,
+  });
 
   /// Whether the native `startResizing` loop exists on this platform.
   /// window_manager implements it on Windows only; macOS has no plugin method,
@@ -126,11 +140,11 @@ class WindowManagerAdapter implements DesktopWindowAdapter {
     await windowManager.setTitleBarStyle(TitleBarStyle.normal);
     await windowManager.setAlwaysOnTop(false);
     if (skipTaskbar) await windowManager.setSkipTaskbar(false);
-    await windowManager.setResizable(true);
-    await windowManager.setMinimumSize(const Size(640, 480));
-    // The plugin's native layer ignores negative maxima, so use a large but
-    // positive bound to lift the widget's small cap when returning to the app.
-    await windowManager.setMaximumSize(const Size(8192, 8192));
+    // Leaving the widget must drop every lock a pinned card installed:
+    // movable/resizable flags and the frozen min == max bounds. Restoring them
+    // one by one leaves a window that cannot be moved or grown when the user
+    // jumps to the full app while the widget is pinned.
+    await setLocked(locked: false, minSize: _appMinSize, maxSize: _appMaxSize);
     await windowManager.setSize(style.size);
   }
 
@@ -151,6 +165,26 @@ class WindowManagerAdapter implements DesktopWindowAdapter {
 
   @override
   Future<void> startDragging() => windowManager.startDragging();
+
+  @override
+  Future<void> setLocked({
+    required bool locked,
+    required Size minSize,
+    required Size maxSize,
+  }) async {
+    // macOS moves a window through performDrag (our drag surface) or the title
+    // bar; isMovable=false blocks both. Windows drags via WS_CAPTION, so the
+    // same call is required there too.
+    await windowManager.setMovable(!locked);
+    // A locked card must not resize either: dropping .resizable removes the
+    // macOS edge and the Windows WS_THICKFRAME the resize loop needs.
+    await windowManager.setResizable(!locked);
+    // Maximum before minimum: the pinned state leaves max == the widget height,
+    // so raising the minimum first would push min above max for a moment and
+    // AppKit/Win32 would clamp the window to the wrong bounds.
+    await windowManager.setMaximumSize(maxSize);
+    await windowManager.setMinimumSize(minSize);
+  }
 }
 
 /// No-op adapter used on mobile and in widget tests.
@@ -175,6 +209,13 @@ class NoopDesktopWindowAdapter implements DesktopWindowAdapter {
 
   @override
   Future<void> startResizing(ResizeEdge edge) async {}
+
+  @override
+  Future<void> setLocked({
+    required bool locked,
+    required Size minSize,
+    required Size maxSize,
+  }) async {}
 
   @override
   bool get supportsResize => false;
@@ -207,6 +248,7 @@ class DesktopWidgetController extends ChangeNotifier {
   static const positionKey = 'desktop_widget_position';
   static const appSizeKey = 'desktop_widget_app_size';
   static const widgetSizeKey = 'desktop_widget_size';
+  static const pinnedKey = 'desktop_widget_pinned';
   static const widgetSize = Size(340, 268);
   static const minWidgetSize = Size(260, 200);
   static const maxWidgetSize = Size(720, 560);
@@ -217,6 +259,10 @@ class DesktopWidgetController extends ChangeNotifier {
   final bool _enabled;
 
   bool isWidgetMode = false;
+
+  /// Pinned means the card is frozen in place: no dragging, no resizing.
+  bool isPinned = false;
+
   bool get enabled => _enabled;
 
   /// Drives whether the widget card draws its own resize handles. False on
@@ -233,6 +279,7 @@ class DesktopWidgetController extends ChangeNotifier {
   Future<void> initialize() async {
     if (!_enabled) return;
     isWidgetMode = (await _store.metaValue(modeKey)) == '1';
+    isPinned = (await _store.metaValue(pinnedKey)) == '1';
     notifyListeners();
   }
 
@@ -242,6 +289,38 @@ class DesktopWidgetController extends ChangeNotifier {
     await _adapter.ensureInitialized();
     await _adapter.ensureReady();
     await _apply(restorePosition: true);
+    // A pin survives restarts, so re-freeze the restored window.
+    if (isWidgetMode && isPinned) await _lock();
+  }
+
+  Future<void> setPinned(bool value) async {
+    if (!_enabled || isPinned == value) return;
+    isPinned = value;
+    notifyListeners();
+    await _store.putMeta(pinnedKey, value ? '1' : '0');
+    if (!isWidgetMode) return;
+    // Capture the size the user chose before clamping the window to it.
+    if (value) await persistResizedSize();
+    try {
+      if (value) {
+        await _lock();
+      } else {
+        await _adapter.setLocked(
+          locked: false,
+          minSize: minWidgetSize,
+          maxSize: maxWidgetSize,
+        );
+      }
+    } catch (error) {
+      debugPrint('desktop widget pin failed: $error');
+    }
+  }
+
+  /// Freezes the window at its current size: min == max means nothing can
+  /// resize it, and the adapter also clears the movable/resizable flags.
+  Future<void> _lock() async {
+    final size = await _adapter.getSize();
+    await _adapter.setLocked(locked: true, minSize: size, maxSize: size);
   }
 
   Future<void> setWidgetMode(bool value) async {
@@ -266,18 +345,47 @@ class DesktopWidgetController extends ChangeNotifier {
         );
       }
       await _store.putMeta(modeKey, value ? '1' : '0');
+      // Leaving a pinned card: release the frozen min == max bounds first so a
+      // failure later in the shape switch can never strand the full app inside
+      // a 340x268 window it cannot move or resize.
+      if (!value && isPinned) {
+        await _adapter.setLocked(
+          locked: false,
+          minSize: _appMinSize,
+          maxSize: _appMaxSize,
+        );
+      }
       await _apply(restorePosition: value);
+      // Re-entering a pinned widget: freeze it again at the restored shape.
+      if (value && isPinned) await _lock();
     } catch (error) {
       // Window shape is cosmetic; never let it block a mode switch.
       debugPrint('desktop widget window apply failed: $error');
     }
   }
 
-  Future<void> startDragging() => _adapter.startDragging();
+  Future<void> startDragging() async {
+    // Only a visible pinned card refuses to move; the full app still drags.
+    if (_pinActive) return;
+    await _adapter.startDragging();
+  }
 
   /// Called from a resize handle on the widget card. The native resize loop
   /// runs inside window_manager; [persistResizedSize] stores the final size.
-  Future<void> startResizing(ResizeEdge edge) => _adapter.startResizing(edge);
+  Future<void> startResizing(ResizeEdge edge) async {
+    if (_pinActive) return;
+    await _adapter.startResizing(edge);
+  }
+
+  /// Whether the card should draw its resize handles: only where the native
+  /// resize loop exists and the user has not pinned the card in place.
+  bool get showResizeHandles => supportsResize && !_pinActive;
+
+  /// A pin only freezes the window while the card is on screen. Keeping the
+  /// guard mode-scoped matters: the full app (and its macOS content drag
+  /// surface) shares the same window and must stay free to move and resize
+  /// after the user jumps out of a pinned card.
+  bool get _pinActive => isWidgetMode && isPinned;
 
   /// Reads the actual window size after a native resize and clamps/stores it
   /// so the next launch restores what the user chose.

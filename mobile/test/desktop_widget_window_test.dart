@@ -15,6 +15,9 @@ class _FakeAdapter implements DesktopWindowAdapter {
   Size size = const Size(900, 700);
   bool resizeSupported = true;
   bool contentDrag = false;
+  bool? locked;
+  Size? lockedMin;
+  Size? lockedMax;
 
   @override
   bool get supportsResize => resizeSupported;
@@ -51,6 +54,17 @@ class _FakeAdapter implements DesktopWindowAdapter {
     resizeCount++;
     lastResizeEdge = edge;
   }
+
+  @override
+  Future<void> setLocked({
+    required bool locked,
+    required Size minSize,
+    required Size maxSize,
+  }) async {
+    this.locked = locked;
+    lockedMin = minSize;
+    lockedMax = maxSize;
+  }
 }
 
 class _ThrowingApplyAdapter implements DesktopWindowAdapter {
@@ -76,6 +90,13 @@ class _ThrowingApplyAdapter implements DesktopWindowAdapter {
 
   @override
   Future<void> startResizing(ResizeEdge edge) async {}
+
+  @override
+  Future<void> setLocked({
+    required bool locked,
+    required Size minSize,
+    required Size maxSize,
+  }) async {}
 
   @override
   bool get supportsResize => true;
@@ -356,6 +377,146 @@ void main() {
         adapter: _FakeAdapter()..resizeSupported = true,
       );
       expect(win.supportsResize, isTrue);
+    });
+  });
+
+  group('pinning the widget', () {
+    test(
+      'pinning freezes the window at its current size and position',
+      () async {
+        final store = LocalStore.memory();
+        final adapter = _FakeAdapter()..size = const Size(400, 300);
+        final controller = DesktopWidgetController(
+          store,
+          adapter: adapter,
+          enabled: true,
+        )..isWidgetMode = true;
+
+        await controller.setPinned(true);
+
+        expect(controller.isPinned, isTrue);
+        expect(await store.metaValue(DesktopWidgetController.pinnedKey), '1');
+        expect(adapter.locked, isTrue);
+        // min == max freezes the size on every platform.
+        expect(adapter.lockedMin, const Size(400, 300));
+        expect(adapter.lockedMax, const Size(400, 300));
+
+        // Dragging and resizing are ignored while pinned.
+        await controller.startDragging();
+        await controller.startResizing(ResizeEdge.topLeft);
+        expect(adapter.dragCount, 0);
+        expect(adapter.resizeCount, 0);
+        expect(controller.showResizeHandles, isFalse);
+      },
+    );
+
+    test('unpinning restores the widget size bounds and dragging', () async {
+      final store = LocalStore.memory();
+      final adapter = _FakeAdapter()..size = const Size(400, 300);
+      final controller = DesktopWidgetController(
+        store,
+        adapter: adapter,
+        enabled: true,
+      )..isWidgetMode = true;
+
+      await controller.setPinned(true);
+      await controller.setPinned(false);
+
+      expect(controller.isPinned, isFalse);
+      expect(await store.metaValue(DesktopWidgetController.pinnedKey), '0');
+      expect(adapter.locked, isFalse);
+      expect(adapter.lockedMin, DesktopWidgetController.minWidgetSize);
+      expect(adapter.lockedMax, DesktopWidgetController.maxWidgetSize);
+
+      await controller.startDragging();
+      expect(adapter.dragCount, 1);
+    });
+
+    test('a pinned widget re-locks itself when the app starts', () async {
+      final store = LocalStore.memory();
+      await store.putMeta(DesktopWidgetController.modeKey, '1');
+      await store.putMeta(DesktopWidgetController.pinnedKey, '1');
+      final adapter = _FakeAdapter()..size = const Size(340, 268);
+      final controller = DesktopWidgetController(
+        store,
+        adapter: adapter,
+        enabled: true,
+      );
+
+      await controller.initialize();
+      await controller.applyWindowStateAfterFirstFrame();
+
+      expect(controller.isWidgetMode, isTrue);
+      expect(controller.isPinned, isTrue);
+      expect(adapter.locked, isTrue);
+      expect(adapter.lockedMin, const Size(340, 268));
+      expect(adapter.lockedMax, const Size(340, 268));
+    });
+
+    test('pinning is ignored outside widget mode', () async {
+      final store = LocalStore.memory();
+      final adapter = _FakeAdapter();
+      final controller = DesktopWidgetController(
+        store,
+        adapter: adapter,
+        enabled: true,
+      );
+
+      // Full app: nothing to freeze, and no native lock should be applied.
+      await controller.setPinned(true);
+      expect(adapter.locked, isNull);
+    });
+
+    test(
+      'opening the full app from a pinned widget releases the window',
+      () async {
+        final store = LocalStore.memory();
+        final adapter = _FakeAdapter()..size = const Size(340, 268);
+        final controller = DesktopWidgetController(
+          store,
+          adapter: adapter,
+          enabled: true,
+        )..isWidgetMode = true;
+
+        await controller.setPinned(true);
+        expect(adapter.locked, isTrue);
+
+        await controller.setWidgetMode(false);
+
+        expect(controller.isWidgetMode, isFalse);
+        // The pin stays attached to the card, but the shared window itself must
+        // be free again: movable, resizable and back to full-app bounds.
+        expect(controller.isPinned, isTrue);
+        expect(adapter.locked, isFalse);
+        expect(adapter.lockedMin, const Size(640, 480));
+        expect(adapter.lockedMax, const Size(8192, 8192));
+
+        // The macOS full app drags from its content surface, which goes through
+        // the same guard: it must not be swallowed by the leftover pin.
+        await controller.startDragging();
+        expect(adapter.dragCount, 1);
+      },
+    );
+
+    test('returning to a pinned widget freezes it again', () async {
+      final store = LocalStore.memory();
+      final adapter = _FakeAdapter()..size = const Size(340, 268);
+      final controller = DesktopWidgetController(
+        store,
+        adapter: adapter,
+        enabled: true,
+      )..isWidgetMode = true;
+
+      await controller.setPinned(true);
+      await controller.setWidgetMode(false);
+      expect(adapter.locked, isFalse);
+
+      await controller.setWidgetMode(true);
+
+      expect(controller.isWidgetMode, isTrue);
+      expect(adapter.locked, isTrue);
+      expect(adapter.lockedMin, const Size(340, 268));
+      expect(adapter.lockedMax, const Size(340, 268));
     });
   });
 }

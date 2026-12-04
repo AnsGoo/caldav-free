@@ -37,6 +37,13 @@ class _Adapter implements DesktopWindowAdapter {
   Future<void> startResizing(ResizeEdge edge) async {}
 
   @override
+  Future<void> setLocked({
+    required bool locked,
+    required Size minSize,
+    required Size maxSize,
+  }) async {}
+
+  @override
   bool get supportsResize => true;
 
   @override
@@ -263,5 +270,121 @@ void main() {
     await tester.tap(find.text('暂停'));
     await tester.pumpAndSettle();
     expect(app.focusTimer.running, isFalse);
+  });
+
+  testWidgets('the pin button freezes and releases the widget', (tester) async {
+    final store = LocalStore.memory();
+    final app = AppState(
+      store: store,
+      credentials: MemoryCredentialsStore(),
+      repository: TaskRepository(store),
+      habits: HabitStore.inMemory(),
+      countdowns: CountdownStore.inMemory(),
+      focus: FocusStore.inMemory(),
+    );
+    final adapter = _Adapter();
+    final mode = DesktopWidgetController(store, adapter: adapter, enabled: true)
+      ..isWidgetMode = true;
+    addTearDown(() async {
+      app.dispose();
+      mode.dispose();
+      await store.dispose();
+    });
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AppState>.value(value: app),
+          ChangeNotifierProvider<DesktopWidgetController>.value(value: mode),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SizedBox(width: 340, height: 268, child: DesktopWidgetPage()),
+          ),
+        ),
+      ),
+    );
+
+    // Unpinned: the outlined pin offers to lock the card in place.
+    expect(find.byIcon(Icons.push_pin_outlined), findsOneWidget);
+    await tester.tap(find.byTooltip('钉住（锁定位置和大小）'));
+    await tester.pumpAndSettle();
+
+    expect(mode.isPinned, isTrue);
+    expect(find.byIcon(Icons.push_pin), findsOneWidget);
+    expect(await store.metaValue(DesktopWidgetController.pinnedKey), '1');
+
+    await tester.tap(find.byTooltip('取消钉住'));
+    await tester.pumpAndSettle();
+
+    expect(mode.isPinned, isFalse);
+    expect(find.byIcon(Icons.push_pin_outlined), findsOneWidget);
+  });
+
+  testWidgets('a pinned card refuses to open the full app', (tester) async {
+    final store = LocalStore.memory();
+    final app = AppState(
+      store: store,
+      credentials: MemoryCredentialsStore(),
+      repository: TaskRepository(store),
+      habits: HabitStore.inMemory(),
+      countdowns: CountdownStore.inMemory(),
+      focus: FocusStore.inMemory(),
+    );
+    final mode = DesktopWidgetController(
+      store,
+      adapter: _Adapter(),
+      enabled: true,
+    )..isWidgetMode = true;
+    addTearDown(() async {
+      app.dispose();
+      mode.dispose();
+      await store.dispose();
+    });
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AppState>.value(value: app),
+          ChangeNotifierProvider<DesktopWidgetController>.value(value: mode),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SizedBox(width: 340, height: 268, child: DesktopWidgetPage()),
+          ),
+        ),
+      ),
+    );
+
+    // Unpinned: the escape hatch is live.
+    var expand = tester.widget<IconButton>(
+      find.widgetWithIcon(IconButton, Icons.open_in_full),
+    );
+    expect(expand.onPressed, isNotNull);
+
+    await tester.tap(find.byTooltip('钉住（锁定位置和大小）'));
+    await tester.pumpAndSettle();
+    expect(mode.isPinned, isTrue);
+
+    // Pinned: the button is disabled, so the frozen card cannot be swapped for
+    // the full app (which would unfreeze the window).
+    expand = tester.widget<IconButton>(
+      find.widgetWithIcon(IconButton, Icons.open_in_full),
+    );
+    expect(expand.onPressed, isNull);
+    await tester.tap(find.byTooltip('已钉住，取消钉住后可打开完整应用'));
+    await tester.pumpAndSettle();
+    expect(mode.isWidgetMode, isTrue);
+
+    // Unpinning restores it.
+    await tester.tap(find.byTooltip('取消钉住'));
+    await tester.pumpAndSettle();
+    expand = tester.widget<IconButton>(
+      find.widgetWithIcon(IconButton, Icons.open_in_full),
+    );
+    expect(expand.onPressed, isNotNull);
+    await tester.tap(find.byTooltip('打开完整应用'));
+    await tester.pumpAndSettle();
+    expect(mode.isWidgetMode, isFalse);
   });
 }

@@ -44,11 +44,19 @@ class _DragAdapter implements DesktopWindowAdapter {
 
   @override
   Future<void> startResizing(ResizeEdge edge) async {}
+
+  @override
+  Future<void> setLocked({
+    required bool locked,
+    required Size minSize,
+    required Size maxSize,
+  }) async {}
 }
 
 Future<void> _pumpShell(
   WidgetTester tester, {
   required DesktopWindowAdapter adapter,
+  bool pinned = false,
 }) async {
   final store = LocalStore.memory();
   await store.saveList(
@@ -65,6 +73,9 @@ Future<void> _pumpShell(
     repository: TaskRepository(store),
   );
   final mode = DesktopWidgetController(store, adapter: adapter, enabled: true);
+  // Mirrors the user opening the full app while the card was pinned: the pin
+  // flag survives, but the window must not stay frozen.
+  if (pinned) await mode.setPinned(true);
   addTearDown(() async {
     mode.dispose();
     app.dispose();
@@ -105,5 +116,19 @@ void main() {
     await _pumpShell(tester, adapter: _DragAdapter(dragsFromContent: false));
 
     expect(find.byKey(_dragSurface), findsNothing);
+  });
+
+  testWidgets('a leftover pin never blocks the full app drag surface', (
+    tester,
+  ) async {
+    // A pinned card freezes the window only while the card is on screen. After
+    // switching to the full app the same window must drag again, otherwise the
+    // user is stuck with a window they cannot move.
+    final adapter = _DragAdapter(dragsFromContent: true);
+    await _pumpShell(tester, adapter: adapter, pinned: true);
+
+    final surface = tester.widget<GestureDetector>(find.byKey(_dragSurface));
+    surface.onPanStart!(DragStartDetails());
+    expect(adapter.dragCount, 1);
   });
 }

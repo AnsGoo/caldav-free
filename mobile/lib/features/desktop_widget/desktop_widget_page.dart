@@ -107,10 +107,29 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
                         ),
                         const Spacer(),
                         IconButton(
-                          tooltip: '打开完整应用',
+                          tooltip: mode.isPinned ? '取消钉住' : '钉住（锁定位置和大小）',
+                          icon: Icon(
+                            mode.isPinned
+                                ? Icons.push_pin
+                                : Icons.push_pin_outlined,
+                            size: 16,
+                            color: mode.isPinned ? scheme.primary : null,
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => mode.setPinned(!mode.isPinned),
+                        ),
+                        IconButton(
+                          // A pinned card is deliberately locked: opening the
+                          // full app would unfreeze the window, so the escape
+                          // hatch stays disabled until the user unpins.
+                          tooltip: mode.isPinned
+                              ? '已钉住，取消钉住后可打开完整应用'
+                              : '打开完整应用',
                           icon: const Icon(Icons.open_in_full, size: 16),
                           visualDensity: VisualDensity.compact,
-                          onPressed: () => mode.setWidgetMode(false),
+                          onPressed: mode.isPinned
+                              ? null
+                              : () => mode.setWidgetMode(false),
                         ),
                       ],
                     ),
@@ -173,7 +192,8 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
           // resize loop. macOS has no `startResizing` in window_manager, so
           // drawing them would only throw MissingPluginException and block the
           // card's own drag gesture — let the native NSWindow edge resize.
-          if (mode.supportsResize) ...[
+          // A pinned card hides them: the window is clamped to a fixed size.
+          if (mode.showResizeHandles) ...[
             for (final edge in ResizeEdge.values) _resizeHandle(edge, mode),
             // Visual affordance for the most-used corner.
             Positioned(

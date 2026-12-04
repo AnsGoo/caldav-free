@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -100,6 +101,26 @@ class WindowManagerAdapter implements DesktopWindowAdapter {
   /// Dock icon on macOS and only hide the Windows taskbar button.
   bool get skipTaskbar => _host == DesktopHost.windows;
 
+  /// macOS only. The widget window must never composite the wallpaper: the
+  /// translucent card blends with an opaque backing layer drawn by Flutter
+  /// instead. window_manager 0.5.2 also leaves isOpaque = false after
+  /// setTitleBarStyle(normal), so both modes re-assert an opaque NSWindow.
+  static const _appearanceChannel = MethodChannel(
+    'caldav_free/window_appearance',
+  );
+
+  Future<void> _ensureOpaqueWindow() async {
+    if (_host != DesktopHost.macos) return;
+    try {
+      await _appearanceChannel.invokeMethod<void>('ensureOpaque');
+    } catch (error) {
+      // An older native runner has no such channel. Window shape still works;
+      // the only loss is the title-bar opacity fix. Never let a cosmetic
+      // call block a mode switch.
+      debugPrint('window appearance channel failed: $error');
+    }
+  }
+
   @override
   bool get supportsResize => _host == DesktopHost.windows;
 
@@ -120,7 +141,11 @@ class WindowManagerAdapter implements DesktopWindowAdapter {
       await windowManager.setAsFrameless();
       await windowManager.setAlwaysOnTop(true);
       if (skipTaskbar) await windowManager.setSkipTaskbar(true);
-      await windowManager.setBackgroundColor(Colors.transparent);
+      // No setBackgroundColor(transparent) here: a clear NSWindow lets the
+      // wallpaper show through the rounded corners, which the widget must
+      // never do. Flutter paints an opaque backing layer over the whole
+      // window instead; the card's alpha blends with that layer only.
+      await _ensureOpaqueWindow();
       // Resizable must stay true: on Windows the resize edges rely on the
       // WS_THICKFRAME style, which setResizable(false) strips. The explicit
       // min/max below constrain the size instead.
@@ -138,6 +163,9 @@ class WindowManagerAdapter implements DesktopWindowAdapter {
       return;
     }
     await windowManager.setTitleBarStyle(TitleBarStyle.normal);
+    // That call leaves isOpaque = false with a clear background, which makes
+    // the full app's title bar washed out. Restore an opaque system window.
+    await _ensureOpaqueWindow();
     await windowManager.setAlwaysOnTop(false);
     if (skipTaskbar) await windowManager.setSkipTaskbar(false);
     // Leaving the widget must drop every lock a pinned card installed:
@@ -249,6 +277,17 @@ class DesktopWidgetController extends ChangeNotifier {
   static const appSizeKey = 'desktop_widget_app_size';
   static const widgetSizeKey = 'desktop_widget_size';
   static const pinnedKey = 'desktop_widget_pinned';
+  static const opacityKey = 'desktop_widget_opacity';
+
+  /// [widgetOpacity] is the card's *solidness*: 1 means fully opaque, 0 means
+  /// the card's own background is gone. The UI slider exposes the inverse
+  /// ([widgetTransparency]) because "透明度 100%" must mean most see-through.
+  /// 0 is allowed now: the window behind the card is an opaque in-app layer,
+  /// so a fully transparent card still has a hit target and a readable
+  /// blurred backing, and the rounded outline keeps a minimum visibility.
+  static const defaultWidgetOpacity = 0.85;
+  static const minWidgetOpacity = 0.0;
+  static const maxWidgetOpacity = 1.0;
   static const widgetSize = Size(340, 268);
   static const minWidgetSize = Size(260, 200);
   static const maxWidgetSize = Size(720, 560);
@@ -262,6 +301,13 @@ class DesktopWidgetController extends ChangeNotifier {
 
   /// Pinned means the card is frozen in place: no dragging, no resizing.
   bool isPinned = false;
+
+  /// Solidness of the widget card's own surface. The window behind it is an
+  /// opaque in-app backing layer, never the desktop, so this can reach 0.
+  double widgetOpacity = defaultWidgetOpacity;
+
+  /// What the slider shows: 0% = solid card, 100% = fully see-through card.
+  double get widgetTransparency => 1.0 - widgetOpacity;
 
   bool get enabled => _enabled;
 
@@ -280,7 +326,27 @@ class DesktopWidgetController extends ChangeNotifier {
     if (!_enabled) return;
     isWidgetMode = (await _store.metaValue(modeKey)) == '1';
     isPinned = (await _store.metaValue(pinnedKey)) == '1';
+    widgetOpacity = _readOpacity(await _store.metaValue(opacityKey));
     notifyListeners();
+  }
+
+  /// Slider drag: update the UI only. A native resize taught us that writing
+  /// SQLite on every frame janks the main thread on macOS, so the value is
+  /// persisted once in [commitWidgetOpacity] when the gesture ends.
+  void previewWidgetOpacity(double value) {
+    final clamped = value.clamp(minWidgetOpacity, maxWidgetOpacity);
+    if (widgetOpacity == clamped) return;
+    widgetOpacity = clamped;
+    notifyListeners();
+  }
+
+  Future<void> commitWidgetOpacity() =>
+      _store.putMeta(opacityKey, widgetOpacity.toStringAsFixed(3));
+
+  /// One-shot setter for non-interactive callers (settings, tests).
+  Future<void> setWidgetOpacity(double value) async {
+    previewWidgetOpacity(value);
+    await commitWidgetOpacity();
   }
 
   /// Must be called after the first frame, when the native window exists.
@@ -426,6 +492,13 @@ class DesktopWidgetController extends ChangeNotifier {
         maxSize: maxSize,
       ),
     );
+  }
+
+  static double _readOpacity(String? raw) {
+    if (raw == null) return defaultWidgetOpacity;
+    final value = double.tryParse(raw);
+    if (value == null) return defaultWidgetOpacity;
+    return value.clamp(minWidgetOpacity, maxWidgetOpacity);
   }
 
   static Size _readWidgetSize(String? raw) {

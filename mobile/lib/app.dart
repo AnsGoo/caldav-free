@@ -71,6 +71,25 @@ class _CalDavAppState extends State<CalDavApp> with WidgetsBindingObserver {
       theme: buildAppTheme(Brightness.light, accent: accent),
       darkTheme: buildAppTheme(Brightness.dark, accent: accent),
       themeMode: ThemeMode.system,
+      // 窗口始终不透明：MainFlutterWindow 的 appearance channel 会修正
+      // window_manager 留下的 isOpaque=false，组件卡片只透出应用内背板；
+      // 这里仍保留一层内容拖动面作为保险：window_manager 的 frameless 往返后
+      // 系统标题栏不一定能可靠抓住拖拽。放在 MaterialApp.builder 里，
+      // 也就是 Navigator 之上，这样设置页、同步诊断这类 push 出来的页面同样能
+      // 拖窗口；列表滚动、按钮点击等子手势仍然优先。悬浮卡片自己处理拖动。
+      builder: (context, child) {
+        final surface = child ?? const SizedBox.shrink();
+        final mode = desktopMode;
+        if (mode == null || !mode.dragsFromContent || mode.isWidgetMode) {
+          return surface;
+        }
+        return GestureDetector(
+          key: const ValueKey('window-drag-surface'),
+          behavior: HitTestBehavior.translucent,
+          onPanStart: (_) => mode.startDragging(),
+          child: surface,
+        );
+      },
       home:
           desktopMode != null && desktopMode.enabled && desktopMode.isWidgetMode
           ? const DesktopWidgetPage()

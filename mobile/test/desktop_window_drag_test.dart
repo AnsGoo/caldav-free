@@ -1,10 +1,10 @@
+import 'package:caldav_free/app.dart';
 import 'package:caldav_free/app_state.dart';
 import 'package:caldav_free/core/models.dart';
 import 'package:caldav_free/data/db/local_store.dart';
 import 'package:caldav_free/data/session/credentials.dart';
 import 'package:caldav_free/data/tasks_repository.dart';
-import 'package:caldav_free/design/app_theme.dart';
-import 'package:caldav_free/features/home/home_shell.dart';
+import 'package:caldav_free/features/settings/settings_page.dart';
 import 'package:caldav_free/platform/desktop_widget_window.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -53,7 +53,7 @@ class _DragAdapter implements DesktopWindowAdapter {
   }) async {}
 }
 
-Future<void> _pumpShell(
+Future<void> _pumpApp(
   WidgetTester tester, {
   required DesktopWindowAdapter adapter,
   bool pinned = false,
@@ -87,10 +87,9 @@ Future<void> _pumpShell(
         ChangeNotifierProvider<AppState>.value(value: app),
         ChangeNotifierProvider<DesktopWidgetController>.value(value: mode),
       ],
-      child: MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: const HomeShell(),
-      ),
+      // The drag surface lives in CalDavApp's MaterialApp.builder, i.e. above
+      // the Navigator, so pumping the real app is what proves route coverage.
+      child: const CalDavApp(),
     ),
   );
   await tester.pump();
@@ -99,7 +98,7 @@ Future<void> _pumpShell(
 void main() {
   testWidgets('macOS full app exposes a window drag surface', (tester) async {
     final adapter = _DragAdapter(dragsFromContent: true);
-    await _pumpShell(tester, adapter: adapter);
+    await _pumpApp(tester, adapter: adapter);
 
     final surface = tester.widget<GestureDetector>(find.byKey(_dragSurface));
     expect(surface.behavior, HitTestBehavior.translucent);
@@ -113,7 +112,7 @@ void main() {
     tester,
   ) async {
     // Windows restores a real titled window, so the content stays untouched.
-    await _pumpShell(tester, adapter: _DragAdapter(dragsFromContent: false));
+    await _pumpApp(tester, adapter: _DragAdapter(dragsFromContent: false));
 
     expect(find.byKey(_dragSurface), findsNothing);
   });
@@ -125,7 +124,36 @@ void main() {
     // switching to the full app the same window must drag again, otherwise the
     // user is stuck with a window they cannot move.
     final adapter = _DragAdapter(dragsFromContent: true);
-    await _pumpShell(tester, adapter: adapter, pinned: true);
+    await _pumpApp(tester, adapter: adapter, pinned: true);
+
+    final surface = tester.widget<GestureDetector>(find.byKey(_dragSurface));
+    surface.onPanStart!(DragStartDetails());
+    expect(adapter.dragCount, 1);
+  });
+
+  testWidgets('pushed pages such as settings stay draggable', (tester) async {
+    final adapter = _DragAdapter(dragsFromContent: true);
+    await _pumpApp(tester, adapter: adapter);
+
+    // Mirrors HomeShell._openSettings: a route pushed above the shell. When the
+    // surface lived inside HomeShell, this page sat on top of it and had no
+    // draggable area at all — the window could not be moved from settings.
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    navigator.push(
+      MaterialPageRoute<void>(builder: (_) => const SettingsPage()),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(SettingsPage), findsOneWidget);
+    // The surface must be an ancestor of the pushed page, not a sibling hidden
+    // underneath it.
+    expect(
+      find.ancestor(
+        of: find.byType(SettingsPage),
+        matching: find.byKey(_dragSurface),
+      ),
+      findsOneWidget,
+    );
 
     final surface = tester.widget<GestureDetector>(find.byKey(_dragSurface));
     surface.onPanStart!(DragStartDetails());

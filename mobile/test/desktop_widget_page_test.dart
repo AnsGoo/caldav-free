@@ -50,6 +50,51 @@ class _Adapter implements DesktopWindowAdapter {
   bool get dragsFromContent => false;
 }
 
+class _CardFixture {
+  const _CardFixture(this.store, this.app, this.mode);
+
+  final LocalStore store;
+  final AppState app;
+  final DesktopWidgetController mode;
+}
+
+Future<_CardFixture> _pumpCard(WidgetTester tester) async {
+  final store = LocalStore.memory();
+  final app = AppState(
+    store: store,
+    credentials: MemoryCredentialsStore(),
+    repository: TaskRepository(store),
+    habits: HabitStore.inMemory(),
+    countdowns: CountdownStore.inMemory(),
+    focus: FocusStore.inMemory(),
+  );
+  final mode = DesktopWidgetController(
+    store,
+    adapter: _Adapter(),
+    enabled: true,
+  )..isWidgetMode = true;
+  addTearDown(() async {
+    app.dispose();
+    mode.dispose();
+    await store.dispose();
+  });
+  await tester.pumpWidget(
+    MultiProvider(
+      providers: [
+        ChangeNotifierProvider<AppState>.value(value: app),
+        ChangeNotifierProvider<DesktopWidgetController>.value(value: mode),
+      ],
+      child: const MaterialApp(
+        home: Scaffold(
+          body: SizedBox(width: 340, height: 268, child: DesktopWidgetPage()),
+        ),
+      ),
+    ),
+  );
+  await tester.pump();
+  return _CardFixture(store, app, mode);
+}
+
 void main() {
   testWidgets('desktop widget shows today tasks and completes them inline', (
     tester,
@@ -386,5 +431,170 @@ void main() {
     await tester.tap(find.byTooltip('打开完整应用'));
     await tester.pumpAndSettle();
     expect(mode.isWidgetMode, isFalse);
+  });
+
+  group('desktop widget card transparency', () {
+    const cardKey = ValueKey('desktop-widget-card');
+
+    double cardAlpha(WidgetTester tester) {
+      final container = tester.widget<Container>(find.byKey(cardKey));
+      return (container.decoration! as BoxDecoration).color!.a;
+    }
+
+    double borderAlpha(WidgetTester tester) {
+      final container = tester.widget<Container>(find.byKey(cardKey));
+      final border = (container.decoration! as BoxDecoration).border as Border;
+      return border.top.color.a;
+    }
+
+    testWidgets('slider reads transparency, not card solidness', (tester) async {
+      final fixture = await _pumpCard(tester);
+
+      expect(fixture.mode.widgetOpacity, closeTo(0.85, 0.001));
+      expect(fixture.mode.widgetTransparency, closeTo(0.15, 0.001));
+      expect(cardAlpha(tester), closeTo(0.85, 0.001));
+      expect(find.byType(BackdropFilter), findsOneWidget);
+
+      await fixture.mode.setWidgetOpacity(1);
+      await tester.pump();
+
+      // 100% solidness is 0% transparency. Previously the slider showed the
+      // solidness value, so dragging to "100%" made the card *less* see-through
+      // and looked like nothing happened.
+      expect(fixture.mode.widgetTransparency, 0.0);
+      expect(cardAlpha(tester), 1.0);
+      expect(
+        await fixture.store.metaValue(DesktopWidgetController.opacityKey),
+        '1.000',
+      );
+    });
+
+    testWidgets('100% transparency removes the card background', (
+      tester,
+    ) async {
+      final fixture = await _pumpCard(tester);
+
+      await tester.tap(find.byTooltip('卡片透明度'));
+      await tester.pumpAndSettle();
+
+      final slider = tester.widget<Slider>(find.byType(Slider));
+      slider.onChanged!(1.0);
+      slider.onChangeEnd!(1.0);
+      await tester.pumpAndSettle();
+
+      expect(fixture.mode.widgetOpacity, 0.0);
+      expect(cardAlpha(tester), 0.0);
+      expect(find.text('100%'), findsWidgets);
+      // Even fully see-through, the rounded outline stays visible.
+      expect(borderAlpha(tester), greaterThanOrEqualTo(0.22));
+      expect(
+        await fixture.store.metaValue(DesktopWidgetController.opacityKey),
+        '0.000',
+      );
+    });
+
+    testWidgets('slider previews live but writes SQLite only once', (
+      tester,
+    ) async {
+      final fixture = await _pumpCard(tester);
+      expect(find.byType(Slider), findsNothing);
+
+      await tester.tap(find.byTooltip('卡片透明度'));
+      await tester.pumpAndSettle();
+
+      final slider = tester.widget<Slider>(find.byType(Slider));
+      expect(slider.value, closeTo(0.15, 0.001));
+      expect(slider.min, 0.0);
+      expect(slider.max, 1.0);
+      expect(slider.divisions, 20);
+
+      // 35% shown on the slider == 65% card solidness.
+      slider.onChanged!(0.35);
+      await tester.pump();
+
+      expect(fixture.mode.widgetOpacity, closeTo(0.65, 0.001));
+      expect(cardAlpha(tester), closeTo(0.65, 0.001));
+      expect(find.text('35%'), findsWidgets);
+      // A native resize already taught us that per-frame SQLite writes jank
+      // macOS; dragging must stay in memory until the gesture ends.
+      expect(
+        await fixture.store.metaValue(DesktopWidgetController.opacityKey),
+        isNull,
+      );
+
+      slider.onChangeEnd!(0.35);
+      await tester.pumpAndSettle();
+
+      expect(
+        await fixture.store.metaValue(DesktopWidgetController.opacityKey),
+        '0.650',
+      );
+    });
+
+    testWidgets('the window never shows the desktop through', (tester) async {
+      await _pumpCard(tester);
+
+      final surface = tester.widget<Material>(
+        find.byKey(const ValueKey('desktop-widget-surface')),
+      );
+      // The root layer is opaque, including the area outside the card's
+      // rounded corners, so no wallpaper can ever be composited.
+      expect(surface.color, isNotNull);
+      expect(surface.color!.a, 1.0);
+
+      final backdrop = tester.widget<DecoratedBox>(
+        find.byKey(const ValueKey('desktop-widget-backdrop')),
+      );
+      expect((backdrop.decoration as BoxDecoration).gradient, isNotNull);
+      expect(find.byType(BackdropFilter), findsOneWidget);
+    });
+
+    testWidgets('saved opacity restores, clamps and falls back', (
+      tester,
+    ) async {
+      final store = LocalStore.memory();
+      await store.putMeta(DesktopWidgetController.modeKey, '1');
+      await store.putMeta(DesktopWidgetController.opacityKey, '0.700');
+      final controller = DesktopWidgetController(
+        store,
+        adapter: _Adapter(),
+        enabled: true,
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await store.dispose();
+      });
+
+      await controller.initialize();
+      expect(controller.widgetOpacity, closeTo(0.7, 0.001));
+      expect(controller.widgetTransparency, closeTo(0.3, 0.001));
+
+      expect(DesktopWidgetController.minWidgetOpacity, 0.0);
+      await controller.setWidgetOpacity(-1);
+      expect(controller.widgetOpacity, 0.0);
+      expect(
+        await store.metaValue(DesktopWidgetController.opacityKey),
+        '0.000',
+      );
+
+      await controller.setWidgetOpacity(9);
+      expect(
+        controller.widgetOpacity,
+        DesktopWidgetController.maxWidgetOpacity,
+      );
+
+      await store.putMeta(DesktopWidgetController.opacityKey, 'not-a-number');
+      final reloaded = DesktopWidgetController(
+        store,
+        adapter: _Adapter(),
+        enabled: true,
+      );
+      addTearDown(reloaded.dispose);
+      await reloaded.initialize();
+      expect(
+        reloaded.widgetOpacity,
+        DesktopWidgetController.defaultWidgetOpacity,
+      );
+    });
   });
 }

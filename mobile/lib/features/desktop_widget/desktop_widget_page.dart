@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -21,6 +22,7 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
     with WindowListener {
   int _section = 0;
   bool _adding = false;
+  bool _showOpacity = false;
   final TextEditingController _input = TextEditingController();
 
   /// Native resize fires continuously while the edge is dragged. Persisting on
@@ -67,123 +69,224 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
     final mode = context.watch<DesktopWidgetController>();
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
 
     return Material(
-      color: Colors.transparent,
+      // 硬约束：整个窗口（包括卡片圆角外的四个角）都必须不透明。卡片
+      // 半透明时透出来的只能是下面这层应用内背板，绝不是桌面壁纸。
+      key: const ValueKey('desktop-widget-surface'),
+      color: scheme.surfaceContainerHighest,
       child: Stack(
         children: [
+          // 一层有颜色的不透明背板。卡片 alpha 越低，这层色块就越明显；
+          // 100% 透明度时卡片底色完全消失，只剩毛玻璃背板 + 文字。
+          Positioned.fill(
+            child: DecoratedBox(
+              key: const ValueKey('desktop-widget-backdrop'),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    scheme.primary.withValues(alpha: isDark ? 0.26 : 0.18),
+                    Colors.transparent,
+                  ],
+                ),
+              ),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    center: const Alignment(0.9, -0.9),
+                    radius: 1.1,
+                    colors: [
+                      scheme.tertiaryContainer.withValues(alpha: 0.8),
+                      Colors.transparent,
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
           GestureDetector(
             // A drag on any blank spot moves the card. Child buttons/list
             // items win the gesture arena on tap, so they stay interactive.
             onPanStart: (_) => mode.startDragging(),
             behavior: HitTestBehavior.opaque,
-            child: Container(
-              decoration: BoxDecoration(
-                // Fully opaque: a translucent surface lets whatever is behind
-                // the always-on-top window bleed through and makes text
-                // unreadable.
-                color: scheme.surface,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: scheme.outlineVariant, width: 1),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 10, 6, 6),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.widgets_outlined,
-                          size: 16,
-                          color: scheme.primary,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          '历记',
-                          style: Theme.of(context).textTheme.labelLarge,
-                        ),
-                        const Spacer(),
-                        IconButton(
-                          tooltip: mode.isPinned ? '取消钉住' : '钉住（锁定位置和大小）',
-                          icon: Icon(
-                            mode.isPinned
-                                ? Icons.push_pin
-                                : Icons.push_pin_outlined,
-                            size: 16,
-                            color: mode.isPinned ? scheme.primary : null,
-                          ),
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => mode.setPinned(!mode.isPinned),
-                        ),
-                        IconButton(
-                          // A pinned card is deliberately locked: opening the
-                          // full app would unfreeze the window, so the escape
-                          // hatch stays disabled until the user unpins.
-                          tooltip: mode.isPinned
-                              ? '已钉住，取消钉住后可打开完整应用'
-                              : '打开完整应用',
-                          icon: const Icon(Icons.open_in_full, size: 16),
-                          visualDensity: VisualDensity.compact,
-                          onPressed: mode.isPinned
-                              ? null
-                              : () => mode.setWidgetMode(false),
-                        ),
-                      ],
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: BackdropFilter(
+                // Blurs the opaque in-app backing layer underneath the card,
+                // so even a fully transparent card stays readable. The
+                // wallpaper is never sampled by the engine.
+                filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                child: Container(
+                  key: const ValueKey('desktop-widget-card'),
+                  decoration: BoxDecoration(
+                    color: scheme.surface.withValues(alpha: mode.widgetOpacity),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      // Keep the rounded outline visible even at 100%
+                      // transparency, otherwise the card loses its shape.
+                      color: scheme.outlineVariant.withValues(
+                        alpha: mode.widgetOpacity < 0.22
+                            ? 0.22
+                            : mode.widgetOpacity,
+                      ),
+                      width: 1,
                     ),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Row(
-                      children: [
-                        for (var i = 0; i < _sections.length; i++)
-                          Expanded(
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 2,
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 10, 6, 6),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.widgets_outlined,
+                              size: 16,
+                              color: scheme.primary,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '历记',
+                              style: Theme.of(context).textTheme.labelLarge,
+                            ),
+                            const Spacer(),
+                            IconButton(
+                              tooltip: _showOpacity ? '收起透明度' : '卡片透明度',
+                              icon: Icon(
+                                Icons.opacity,
+                                size: 16,
+                                color: _showOpacity ? scheme.primary : null,
                               ),
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(8),
-                                onTap: () => setState(() => _section = i),
-                                child: Container(
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () =>
+                                  setState(() => _showOpacity = !_showOpacity),
+                            ),
+                            IconButton(
+                              tooltip: mode.isPinned ? '取消钉住' : '钉住（锁定位置和大小）',
+                              icon: Icon(
+                                mode.isPinned
+                                    ? Icons.push_pin
+                                    : Icons.push_pin_outlined,
+                                size: 16,
+                                color: mode.isPinned ? scheme.primary : null,
+                              ),
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => mode.setPinned(!mode.isPinned),
+                            ),
+                            IconButton(
+                              // A pinned card is deliberately locked: opening the
+                              // full app would unfreeze the window, so the escape
+                              // hatch stays disabled until the user unpins.
+                              tooltip: mode.isPinned
+                                  ? '已钉住，取消钉住后可打开完整应用'
+                                  : '打开完整应用',
+                              icon: const Icon(Icons.open_in_full, size: 16),
+                              visualDensity: VisualDensity.compact,
+                              onPressed: mode.isPinned
+                                  ? null
+                                  : () => mode.setWidgetMode(false),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (_showOpacity)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 0, 10, 0),
+                          child: Row(
+                            children: [
+                              Tooltip(
+                                message:
+                                    '向右越通透；窗口背景始终不透明，不会露出桌面',
+                                child: Text(
+                                  '透明度',
+                                  style: theme.textTheme.labelSmall,
+                                ),
+                              ),
+                              Expanded(
+                                child: Slider(
+                                  // 这里展示的是「透明度」而不是卡片实心度：
+                                  // 100% = 卡片底色完全消失，0% = 完全实心。
+                                  value: mode.widgetTransparency,
+                                  min: 0.0,
+                                  max: 1.0,
+                                  divisions: 20,
+                                  label:
+                                      '${(mode.widgetTransparency * 100).round()}%',
+                                  onChanged: (t) =>
+                                      mode.previewWidgetOpacity(1.0 - t),
+                                  onChangeEnd: (_) =>
+                                      mode.commitWidgetOpacity(),
+                                ),
+                              ),
+                              SizedBox(
+                                width: 34,
+                                child: Text(
+                                  '${(mode.widgetTransparency * 100).round()}%',
+                                  style: theme.textTheme.labelSmall,
+                                  textAlign: TextAlign.right,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: Row(
+                          children: [
+                            for (var i = 0; i < _sections.length; i++)
+                              Expanded(
+                                child: Padding(
                                   padding: const EdgeInsets.symmetric(
-                                    vertical: 5,
+                                    horizontal: 2,
                                   ),
-                                  decoration: BoxDecoration(
-                                    color: i == _section
-                                        ? scheme.primaryContainer
-                                        : Colors.transparent,
+                                  child: InkWell(
                                     borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: Icon(
-                                    _icons[i],
-                                    size: 15,
-                                    color: i == _section
-                                        ? scheme.onPrimaryContainer
-                                        : scheme.onSurfaceVariant,
+                                    onTap: () => setState(() => _section = i),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: i == _section
+                                            ? scheme.primaryContainer
+                                            : Colors.transparent,
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Icon(
+                                        _icons[i],
+                                        size: 15,
+                                        color: i == _section
+                                            ? scheme.onPrimaryContainer
+                                            : scheme.onSurfaceVariant,
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                          ),
-                      ],
-                    ),
+                          ],
+                        ),
+                      ),
+                      const Divider(height: 8),
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+                          child: switch (_section) {
+                            0 => _taskSection(app),
+                            1 => _habitSection(app),
+                            2 => _countdownSection(app),
+                            _ => _focusSection(app),
+                          },
+                        ),
+                      ),
+                    ],
                   ),
-                  const Divider(height: 8),
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
-                      child: switch (_section) {
-                        0 => _taskSection(app),
-                        1 => _habitSection(app),
-                        2 => _countdownSection(app),
-                        _ => _focusSection(app),
-                      },
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
           ),

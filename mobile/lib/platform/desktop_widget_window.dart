@@ -61,6 +61,10 @@ class WindowManagerAdapter implements DesktopWindowAdapter {
       await windowManager.setSkipTaskbar(true);
       await windowManager.setBackgroundColor(Colors.transparent);
       await windowManager.setResizable(false);
+      // The full app enforces a 640x480 minimum. Windows clamps setSize() to
+      // that minimum, so a widget would stay full-sized and its compact layout
+      // would scatter across a large window. Clear the floor before shrinking.
+      await windowManager.setMinimumSize(const Size(0, 0));
       await windowManager.setSize(style.size);
       if (style.position != null) {
         await windowManager.setPosition(style.position!);

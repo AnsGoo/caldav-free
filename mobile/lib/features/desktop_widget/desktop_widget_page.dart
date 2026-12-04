@@ -43,7 +43,9 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage> {
       color: Colors.transparent,
       child: Container(
         decoration: BoxDecoration(
-          color: scheme.surface.withValues(alpha: 0.96),
+          // Fully opaque: a translucent surface lets whatever is behind the
+          // always-on-top window bleed through and makes text unreadable.
+          color: scheme.surface,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(color: scheme.outlineVariant, width: 1),
         ),
@@ -359,89 +361,128 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage> {
         final scheme = Theme.of(context).colorScheme;
         final timer = app.focusTimer;
         final stats = app.focus.stats;
-        final latest = app.focus.sessions.isEmpty
-            ? null
-            : app.focus.sessions.first;
+        final total = timer.minutes * 60;
+        final progress = total == 0
+            ? 0.0
+            : (1 - timer.remaining / total).clamp(0.0, 1.0);
         final minutes = timer.remaining ~/ 60;
         final seconds = timer.remaining % 60;
         final countdown =
             '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Text('今日专注', style: Theme.of(context).textTheme.labelMedium),
-                const Spacer(),
-                if (timer.hasStarted || timer.running)
-                  Text(
-                    timer.running ? '专注中' : '已暂停',
-                    style: Theme.of(context).textTheme.labelSmall
-                        ?.copyWith(color: scheme.primary),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              countdown,
-              style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-            const SizedBox(height: 6),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
-              children: [
-                _stat(context, '${stats.todayFocusMinutes}', '分钟'),
-                _stat(context, '${stats.todayPomodoroCount}', '番茄'),
-                _stat(context, '${stats.goal}', '目标'),
-              ],
-            ),
-            const SizedBox(height: 6),
-            if (latest != null)
-              Text(
-                '最近：${latest.title}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.labelSmall,
-              ),
-            const Spacer(),
-            Row(
-              children: [
-                Expanded(
-                  child: SizedBox(
-                    height: 30,
-                    child: FilledButton.icon(
-                      onPressed: () =>
-                          timer.running ? timer.pause() : timer.start(),
-                      icon: Icon(
-                        timer.running ? Icons.pause : Icons.play_arrow,
-                        size: 15,
-                      ),
-                      label: Text(timer.running ? '暂停' : '开始专注'),
-                      style: FilledButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        textStyle: const TextStyle(fontSize: 12),
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            // The widget body can be as short as ~170px. Reserve room for the
+            // label, stats and controls, then give the rest to the ring.
+            final ringSize = (constraints.maxHeight - 104).clamp(56.0, 104.0);
+            final ring = SizedBox(
+              width: ringSize,
+              height: ringSize,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Positioned.fill(
+                    child: CustomPaint(
+                      painter: _FocusRingPainter(
+                        progress: progress,
+                        track: scheme.surfaceContainerHighest,
+                        color: scheme.primary,
                       ),
                     ),
                   ),
-                ),
-                if (timer.hasStarted)
-                  IconButton(
-                    tooltip: '重置计时',
-                    icon: const Icon(Icons.refresh_rounded, size: 16),
-                    visualDensity: VisualDensity.compact,
-                    onPressed: timer.reset,
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        countdown,
+                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                          fontSize: ringSize * 0.25,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        timer.running
+                            ? '专注中'
+                            : !timer.hasStarted
+                            ? '准备开始'
+                            : '已暂停',
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                          fontSize: 10,
+                        ),
+                      ),
+                    ],
                   ),
-                IconButton(
-                  tooltip: '打开完整专注页',
-                  icon: const Icon(Icons.open_in_full, size: 16),
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => _openTab(app, mode, 3),
+                ],
+              ),
+            );
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      '今日专注',
+                      style: Theme.of(context).textTheme.labelMedium,
+                    ),
+                    const Spacer(),
+                    Text(
+                      '${timer.minutes} 分钟',
+                      style: Theme.of(context).textTheme.labelSmall
+                          ?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Center(child: ring),
+                const SizedBox(height: 2),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    _stat(context, '${stats.todayFocusMinutes}', '分钟'),
+                    _stat(context, '${stats.todayPomodoroCount}', '番茄'),
+                    _stat(context, '${stats.goal}', '目标'),
+                  ],
+                ),
+                const Spacer(),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    SizedBox(
+                      height: 30,
+                      child: FilledButton.icon(
+                        onPressed: () =>
+                            timer.running ? timer.pause() : timer.start(),
+                        icon: Icon(
+                          timer.running ? Icons.pause : Icons.play_arrow,
+                          size: 15,
+                        ),
+                        label: Text(timer.running ? '暂停' : '开始专注'),
+                        style: FilledButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          textStyle: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ),
+                    if (timer.hasStarted)
+                      IconButton(
+                        tooltip: '重置计时',
+                        icon: const Icon(Icons.refresh_rounded, size: 16),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: timer.reset,
+                      ),
+                    IconButton(
+                      tooltip: '打开完整专注页',
+                      icon: const Icon(Icons.open_in_full, size: 16),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => _openTab(app, mode, 3),
+                    ),
+                  ],
                 ),
               ],
-            ),
-          ],
+            );
+          },
         );
       },
     );
@@ -501,4 +542,47 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage> {
     }
     return '${due.month}/${due.day}';
   }
+}
+
+class _FocusRingPainter extends CustomPainter {
+  const _FocusRingPainter({
+    required this.progress,
+    required this.track,
+    required this.color,
+  });
+
+  final double progress;
+  final Color track;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final radius = (size.shortestSide - 6) / 2;
+    final rect = Rect.fromCircle(center: center, radius: radius);
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()
+        ..color = track
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 6,
+    );
+    if (progress <= 0) return;
+    canvas.drawArc(
+      rect,
+      -1.5707963267948966,
+      6.283185307179586 * progress,
+      false,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 6
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_FocusRingPainter old) =>
+      old.progress != progress || old.track != track || old.color != color;
 }

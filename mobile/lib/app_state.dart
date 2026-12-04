@@ -10,6 +10,7 @@ import 'data/engine/sync_controller.dart';
 import 'data/engine/sync_engine.dart';
 import 'data/focus/focus_api.dart';
 import 'data/focus/focus_store.dart';
+import 'data/focus/focus_timer_controller.dart';
 import 'data/habits/habit_api.dart';
 import 'data/habits/habit_store.dart';
 import 'data/reminders/notification_gateway.dart';
@@ -36,11 +37,17 @@ class AppState extends ChangeNotifier {
     HabitStore? habits,
     CountdownStore? countdowns,
     FocusStore? focus,
+    FocusTimerController? focusTimer,
     SyncApiFactory? apiFactory,
   }) : habits = habits ?? HabitStore.inMemory(),
        countdowns = countdowns ?? CountdownStore.inMemory(),
        focus = focus ?? FocusStore.inMemory(),
-       apiFactory = apiFactory ?? _httpSyncApi;
+       apiFactory = apiFactory ?? _httpSyncApi {
+    _focusTimer = focusTimer ?? FocusTimerController(this.focus);
+  }
+
+  late final FocusTimerController _focusTimer;
+  FocusTimerController get focusTimer => _focusTimer;
 
   static SyncApi _httpSyncApi({
     required String baseUrl,
@@ -79,6 +86,10 @@ class AppState extends ChangeNotifier {
   VoidCallback? _syncListener;
 
   bool get connected => session != null;
+
+  /// Lets platform surfaces (desktop widget, notifications) request a rebuild
+  /// after mutating state through the public fields above.
+  void refresh() => notifyListeners();
 
   String get accent => store.accent;
 

@@ -4,10 +4,16 @@ import 'package:provider/provider.dart';
 
 import 'app_state.dart';
 import 'design/app_theme.dart';
+import 'features/desktop_widget/desktop_widget_page.dart';
 import 'features/home/home_shell.dart';
+import 'platform/desktop_widget_window.dart';
 
 class CalDavApp extends StatefulWidget {
-  const CalDavApp({super.key});
+  const CalDavApp({super.key, this.onReady});
+
+  /// Runs after the first frame, once the native window handle exists.
+  /// window_manager APIs must not be called during app startup on Windows.
+  final Future<void> Function()? onReady;
 
   @override
   State<CalDavApp> createState() => _CalDavAppState();
@@ -18,6 +24,11 @@ class _CalDavAppState extends State<CalDavApp> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (widget.onReady != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        widget.onReady!();
+      });
+    }
   }
 
   @override
@@ -37,6 +48,7 @@ class _CalDavAppState extends State<CalDavApp> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
+    final desktopMode = watchDesktopWidgetController(context);
     final accent = parseAccent(app.accent);
     return MaterialApp(
       title: 'caldav-free',
@@ -51,7 +63,10 @@ class _CalDavAppState extends State<CalDavApp> with WidgetsBindingObserver {
       theme: buildAppTheme(Brightness.light, accent: accent),
       darkTheme: buildAppTheme(Brightness.dark, accent: accent),
       themeMode: ThemeMode.system,
-      home: const HomeShell(),
+      home:
+          desktopMode != null && desktopMode.enabled && desktopMode.isWidgetMode
+          ? const DesktopWidgetPage()
+          : const HomeShell(),
     );
   }
 }

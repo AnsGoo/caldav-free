@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -8,6 +6,7 @@ import '../../app_state.dart';
 import '../../core/ui_utils.dart';
 import '../../data/focus/focus_api.dart';
 import '../../data/focus/focus_store.dart';
+import '../../data/focus/focus_timer_controller.dart';
 import '../../design/components.dart';
 import '../../design/format.dart';
 
@@ -20,28 +19,44 @@ class FocusPage extends StatefulWidget {
 
 class _FocusPageState extends State<FocusPage> {
   FocusStore? _store;
+  FocusTimerController? _timer;
   List<FocusSession> _sessions = const [];
   FocusStats _stats = const FocusStats();
-
-  int _minutes = 25;
-  int _remaining = 25 * 60;
-  bool _running = false;
-  DateTime? _startedAt;
-  DateTime? _deadline;
-  Timer? _ticker;
-
-  static const _durations = [25, 45, 60];
 
   @override
   void initState() {
     super.initState();
-    _attach(context.read<AppState>().focus);
+    final app = context.read<AppState>();
+    _attach(app.focus);
+    _attachTimer(app.focusTimer);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _attach(context.read<AppState>().focus);
+    final app = context.read<AppState>();
+    _attach(app.focus);
+    _attachTimer(app.focusTimer);
+  }
+
+  void _attachTimer(FocusTimerController timer) {
+    if (identical(_timer, timer)) return;
+    _timer?.removeListener(_onTimerChanged);
+    _timer?.onCompleted = null;
+    _timer = timer
+      ..addListener(_onTimerChanged)
+      ..onCompleted = _onCompleted;
+  }
+
+  void _onCompleted() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('专注完成，已记录 ${_timerController.minutes} 分钟')),
+    );
+  }
+
+  void _onTimerChanged() {
+    if (mounted) setState(() {});
   }
 
   /// The store is app-scoped and pushes mirror updates on its own; the page
@@ -65,23 +80,45 @@ class _FocusPageState extends State<FocusPage> {
 
   @override
   void dispose() {
-    _ticker?.cancel();
+    _timer?.removeListener(_onTimerChanged);
+    if (_timer?.onCompleted == _onCompleted) _timer?.onCompleted = null;
     _store?.removeListener(_onStoreChanged);
     super.dispose();
   }
 
+  FocusTimerController get _timerController =>
+      _timer ?? context.read<AppState>().focusTimer;
+
+  void _start() {
+    HapticFeedback.lightImpact();
+    _timerController.start();
+  }
+
+  void _pause() {
+    HapticFeedback.selectionClick();
+    _timerController.pause();
+  }
+
+  void _reset() {
+    HapticFeedback.selectionClick();
+    _timerController.reset();
+  }
+
+  void _setMinutes(int minutes) => _timerController.setMinutes(minutes);
+
   Widget _primaryButton(BuildContext context) {
+    final timer = _timerController;
     return SizedBox(
       width: 148,
       child: FilledButton(
-        onPressed: _running ? _pause : _start,
+        onPressed: timer.running ? _pause : _start,
         style: FilledButton.styleFrom(
           minimumSize: const Size(0, 42),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(21),
           ),
         ),
-        child: Text(_running ? '暂停' : '开始'),
+        child: Text(timer.running ? '暂停' : '开始'),
       ),
     );
   }
@@ -102,90 +139,6 @@ class _FocusPageState extends State<FocusPage> {
     );
   }
 
-  void _setMinutes(int minutes) {
-    if (_running) return;
-    setState(() {
-      _minutes = minutes;
-      _remaining = minutes * 60;
-    });
-  }
-
-  void _start() {
-    if (_running) return;
-    HapticFeedback.lightImpact();
-    final now = DateTime.now();
-    _startedAt ??= now;
-    _deadline = now.add(Duration(seconds: _remaining));
-    _ticker?.cancel();
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
-    setState(() => _running = true);
-  }
-
-  void _pause() {
-    if (!_running) return;
-    HapticFeedback.selectionClick();
-    _ticker?.cancel();
-    final deadline = _deadline;
-    if (deadline != null) {
-      final left = deadline.difference(DateTime.now()).inSeconds;
-      _remaining = left < 0 ? 0 : left;
-    }
-    setState(() => _running = false);
-  }
-
-  void _reset() {
-    HapticFeedback.selectionClick();
-    _ticker?.cancel();
-    setState(() {
-      _running = false;
-      _startedAt = null;
-      _deadline = null;
-      _remaining = _minutes * 60;
-    });
-  }
-
-  void _tick() {
-    final deadline = _deadline;
-    if (deadline == null) return;
-    final left = deadline.difference(DateTime.now()).inSeconds;
-    if (left <= 0) {
-      _complete();
-      return;
-    }
-    setState(() => _remaining = left);
-  }
-
-  Future<void> _complete() async {
-    _ticker?.cancel();
-    HapticFeedback.mediumImpact();
-    final started = _startedAt ?? DateTime.now();
-    final ended = DateTime.now();
-    final seconds = _minutes * 60;
-    setState(() {
-      _running = false;
-      _remaining = _minutes * 60;
-      _startedAt = null;
-      _deadline = null;
-    });
-    final store = _store;
-    if (store == null) return;
-    try {
-      await store.saveSession(
-        startedAt: started,
-        endedAt: ended,
-        durationSeconds: seconds,
-      );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('专注完成，已记录 $_minutes 分钟')));
-    } catch (error, stack) {
-      debugPrint('专注记录本地保存失败: $error\n$stack');
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('专注记录保存失败，请稍后重试')));
-    }
-  }
-
   Future<void> _deleteSession(FocusSession session) async {
     try {
       await _store?.deleteSession(session.id);
@@ -201,12 +154,13 @@ class _FocusPageState extends State<FocusPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final total = _minutes * 60;
+    final timer = _timerController;
+    final total = timer.minutes * 60;
     final progress = total == 0
         ? 0.0
-        : (1 - _remaining / total).clamp(0.0, 1.0);
-    final minutes = _remaining ~/ 60;
-    final seconds = _remaining % 60;
+        : (1 - timer.remaining / total).clamp(0.0, 1.0);
+    final minutes = timer.remaining ~/ 60;
+    final seconds = timer.remaining % 60;
     final stats = _stats;
     final ringSize = (MediaQuery.sizeOf(context).width - 56).clamp(
       228.0,
@@ -242,9 +196,9 @@ class _FocusPageState extends State<FocusPage> {
               ),
               const SizedBox(height: 6),
               Text(
-                _running
+                timer.running
                     ? '专注中'
-                    : _startedAt == null
+                    : !timer.hasStarted
                     ? '准备开始'
                     : '已暂停',
                 style: theme.textTheme.labelMedium?.copyWith(
@@ -302,14 +256,15 @@ class _FocusPageState extends State<FocusPage> {
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              for (final value in _durations) ...[
+              for (final value in FocusTimerController.durations) ...[
                 _DurationPill(
                   minutes: value,
-                  selected: _minutes == value,
-                  enabled: !_running,
+                  selected: timer.minutes == value,
+                  enabled: !timer.running,
                   onTap: () => _setMinutes(value),
                 ),
-                if (value != _durations.last) const SizedBox(width: 8),
+                if (value != FocusTimerController.durations.last)
+                  const SizedBox(width: 8),
               ],
             ],
           ),

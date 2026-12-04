@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../../app_state.dart';
 import '../../design/components.dart';
+import '../../platform/desktop_widget_window.dart';
 import '../calendar/calendar_page.dart';
 import '../countdowns/countdown_page.dart';
 import '../focus/focus_page.dart';
@@ -102,6 +103,10 @@ class _HomeShellState extends State<HomeShell> {
   Widget build(BuildContext context) {
     final useRail = isWideLayout(context);
     final app = context.watch<AppState>();
+    final desktopMode = watchDesktopWidgetController(context);
+    final enterWidgetMode = desktopMode?.enabled == true
+        ? () => desktopMode!.setWidgetMode(true)
+        : null;
     // 点通知进来时先切到对应标签页，具体任务由任务页自己打开。
     final pendingTab = app.pendingTab;
     if (pendingTab != null) {
@@ -124,6 +129,7 @@ class _HomeShellState extends State<HomeShell> {
               destinations: _destinations,
               onSelected: _select,
               onSettings: _openSettings,
+              onDesktopWidget: enterWidgetMode,
               userInitial: initial,
             )
           else
@@ -158,6 +164,7 @@ class _HomeShellState extends State<HomeShell> {
               destinations: _destinations,
               onSelected: _select,
               onSettings: _openSettings,
+              onDesktopWidget: enterWidgetMode,
               userInitial: initial,
             ),
     );

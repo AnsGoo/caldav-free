@@ -201,6 +201,7 @@ class AppBottomNav extends StatelessWidget {
     required this.destinations,
     required this.onSelected,
     this.onSettings,
+    this.onDesktopWidget,
     this.userInitial,
   });
 
@@ -210,6 +211,9 @@ class AppBottomNav extends StatelessWidget {
 
   /// Bottom-right profile entry; hidden when null.
   final VoidCallback? onSettings;
+
+  /// Windows desktop-widget entry; hidden when null.
+  final VoidCallback? onDesktopWidget;
 
   /// First character of the signed-in username, shown inside the avatar.
   final String? userInitial;
@@ -235,6 +239,18 @@ class AppBottomNav extends StatelessWidget {
                   onTap: () => onSelected(i),
                 ),
               ),
+            if (onDesktopWidget != null) ...[
+              const SizedBox(width: 2),
+              SizedBox(
+                width: 40,
+                child: IconButton(
+                  tooltip: '桌面组件模式',
+                  icon: const Icon(Icons.widgets_outlined, size: 20),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onDesktopWidget,
+                ),
+              ),
+            ],
             if (onSettings != null) ...[
               Container(
                 width: 1,
@@ -385,6 +401,7 @@ class AppSideNav extends StatelessWidget {
     required this.destinations,
     required this.onSelected,
     this.onSettings,
+    this.onDesktopWidget,
     this.userInitial,
   });
 
@@ -394,6 +411,9 @@ class AppSideNav extends StatelessWidget {
 
   /// Bottom profile entry; hidden when null.
   final VoidCallback? onSettings;
+
+  /// Windows desktop-widget entry; hidden when null.
+  final VoidCallback? onDesktopWidget;
 
   /// First character of the signed-in username, shown inside the avatar.
   final String? userInitial;
@@ -430,6 +450,16 @@ class AppSideNav extends StatelessWidget {
                 ),
               ),
             ),
+            if (onDesktopWidget != null)
+              SizedBox(
+                height: 48,
+                child: IconButton(
+                  tooltip: '桌面组件模式',
+                  icon: const Icon(Icons.widgets_outlined, size: 20),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onDesktopWidget,
+                ),
+              ),
             if (onSettings != null)
               SizedBox(
                 height: 56,

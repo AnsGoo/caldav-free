@@ -102,6 +102,9 @@ class ReminderScheduler {
     if (!_started) return;
     _resumeSince = await _readHeartbeat();
     _scheduledBeforeExit = await _readScheduledSlots();
+    // stop() may have landed while the two reads above were in flight. Never
+    // attach listeners to stores that the caller may already have disposed.
+    if (!_started) return;
     _heartbeatTimer = Timer.periodic(const Duration(minutes: 2), (_) {
       _writeHeartbeat(DateTime.now());
     });
@@ -302,7 +305,8 @@ class ReminderScheduler {
     }
   }
 
-  Future<bool> openSystemNotificationSettings() => _gateway.openSystemSettings();
+  Future<bool> openSystemNotificationSettings() =>
+      _gateway.openSystemSettings();
 
   /// 鸿蒙未签名包的系统提醒配额是 0，此时排程降级成应用内定时。
   /// 设置页用它把"排程 N 条"解释清楚，避免用户以为是系统级提醒。
@@ -403,7 +407,9 @@ class ReminderScheduler {
   /// 重新按当前待办数刷新图标角标，不重建排期。
   Future<void> refreshBadge() async {
     try {
-      await _gateway.setBadge(badgeCount(store.allTasks(), now: DateTime.now()));
+      await _gateway.setBadge(
+        badgeCount(store.allTasks(), now: DateTime.now()),
+      );
     } catch (error) {
       debugPrint('refresh badge failed: $error');
     }

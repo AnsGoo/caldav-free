@@ -9,6 +9,7 @@ import 'data/focus/focus_store.dart';
 import 'data/habits/habit_store.dart';
 import 'data/session/credentials.dart';
 import 'data/tasks_repository.dart';
+import 'platform/desktop_widget_window.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -26,10 +27,17 @@ Future<void> main() async {
       focus: focus,
     );
     await app.restore();
+    final desktopMode = DesktopWidgetController(store);
+    await desktopMode.initialize();
     runApp(
-      ChangeNotifierProvider<AppState>.value(
-        value: app,
-        child: const CalDavApp(),
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AppState>.value(value: app),
+          ChangeNotifierProvider<DesktopWidgetController>.value(
+            value: desktopMode,
+          ),
+        ],
+        child: CalDavApp(onReady: desktopMode.applyWindowStateAfterFirstFrame),
       ),
     );
   } catch (error) {

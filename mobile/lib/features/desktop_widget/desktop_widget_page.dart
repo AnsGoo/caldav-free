@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -80,8 +79,11 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
       color: scheme.surfaceContainerHighest,
       child: Stack(
         children: [
-          // 一层有颜色的不透明背板。卡片 alpha 越低，这层色块就越明显；
-          // 100% 透明度时卡片底色完全消失，只剩毛玻璃背板 + 文字。
+          // 一层有层次的色块背板。卡片 alpha 越低，这些色块就越明显；
+          // 100% 透明度时卡片底色完全消失，和圆角外融为一体，只剩文字。
+          // 不用 BackdropFilter：它背后就是这层纯色渐变，模糊没有细节
+          // 可糊，反而会把卡片区域压暗压灰（实测 alpha=0 时比圆角外更暗），
+          // 是「透明度不够」的直接原因之一。
           Positioned.fill(
             child: DecoratedBox(
               key: const ValueKey('desktop-widget-backdrop'),
@@ -90,18 +92,22 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                   colors: [
-                    scheme.primary.withValues(alpha: isDark ? 0.26 : 0.18),
+                    // 背板只负责证明「这里有东西」和托住文字，不能自己抢
+                    // 视觉重量：色块一浓，透明度拉满时看起来仍是一块实心面板。
+                    scheme.primary.withValues(alpha: isDark ? 0.20 : 0.13),
+                    scheme.secondary.withValues(alpha: isDark ? 0.10 : 0.06),
                     Colors.transparent,
                   ],
+                  stops: const [0, 0.45, 1],
                 ),
               ),
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: RadialGradient(
-                    center: const Alignment(0.9, -0.9),
-                    radius: 1.1,
+                    center: const Alignment(0.95, 0.95),
+                    radius: 1.0,
                     colors: [
-                      scheme.tertiaryContainer.withValues(alpha: 0.8),
+                      scheme.tertiary.withValues(alpha: isDark ? 0.18 : 0.10),
                       Colors.transparent,
                     ],
                   ),
@@ -116,28 +122,33 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
             behavior: HitTestBehavior.opaque,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(14),
-              child: BackdropFilter(
-                // Blurs the opaque in-app backing layer underneath the card,
-                // so even a fully transparent card stays readable. The
-                // wallpaper is never sampled by the engine.
-                filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-                child: Container(
-                  key: const ValueKey('desktop-widget-card'),
-                  decoration: BoxDecoration(
-                    color: scheme.surface.withValues(alpha: mode.widgetOpacity),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      // Keep the rounded outline visible even at 100%
-                      // transparency, otherwise the card loses its shape.
-                      color: scheme.outlineVariant.withValues(
-                        alpha: mode.widgetOpacity < 0.22
-                            ? 0.22
-                            : mode.widgetOpacity,
-                      ),
-                      width: 1,
+              child: Container(
+                key: const ValueKey('desktop-widget-card'),
+                decoration: BoxDecoration(
+                  color: scheme.surface.withValues(alpha: mode.widgetOpacity),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    // Keep the rounded outline visible even at 100%
+                    // transparency, otherwise the card loses its shape — but
+                    // keep it faint: a strong outline reads as a solid panel
+                    // and undoes the whole point of the slider.
+                    color: scheme.outlineVariant.withValues(
+                      alpha: mode.widgetOpacity < 0.14
+                          ? 0.14
+                          : mode.widgetOpacity,
                     ),
+                    width: 1,
                   ),
-                  clipBehavior: Clip.antiAlias,
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Opacity(
+                  key: const ValueKey('desktop-widget-content'),
+                  // 透明度不只作用在卡片底色上：文字、图标、选中 tab 的
+                  // 实色底和分隔线也一起下沉，否则它们保持满不透明，
+                  // 整张卡片看起来仍然是「实」的，只有底色在变。
+                  // 下限压到 40%：拖到 100% 时内容要明显退到背景里，而不
+                  // 只是「淡了一点」。
+                  opacity: 0.40 + 0.60 * mode.widgetOpacity,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -201,8 +212,7 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
                           child: Row(
                             children: [
                               Tooltip(
-                                message:
-                                    '向右越通透；窗口背景始终不透明，不会露出桌面',
+                                message: '向右越通透；窗口背景始终不透明，不会露出桌面',
                                 child: Text(
                                   '透明度',
                                   style: theme.textTheme.labelSmall,

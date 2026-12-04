@@ -447,13 +447,25 @@ void main() {
       return border.top.color.a;
     }
 
-    testWidgets('slider reads transparency, not card solidness', (tester) async {
+    double contentOpacity(WidgetTester tester) {
+      final opacity = tester.widget<Opacity>(
+        find.byKey(const ValueKey('desktop-widget-content')),
+      );
+      return opacity.opacity;
+    }
+
+    testWidgets('slider reads transparency, not card solidness', (
+      tester,
+    ) async {
       final fixture = await _pumpCard(tester);
 
       expect(fixture.mode.widgetOpacity, closeTo(0.85, 0.001));
       expect(fixture.mode.widgetTransparency, closeTo(0.15, 0.001));
       expect(cardAlpha(tester), closeTo(0.85, 0.001));
-      expect(find.byType(BackdropFilter), findsOneWidget);
+      expect(contentOpacity(tester), closeTo(0.91, 0.001));
+      // The old BackdropFilter sat on top of a near-solid backing, so it only
+      // darkened and flattened the card instead of adding depth.
+      expect(find.byType(BackdropFilter), findsNothing);
 
       await fixture.mode.setWidgetOpacity(1);
       await tester.pump();
@@ -484,9 +496,13 @@ void main() {
 
       expect(fixture.mode.widgetOpacity, 0.0);
       expect(cardAlpha(tester), 0.0);
+      // Content sinks with the card, otherwise text/icons keep their full
+      // weight and the card still reads as solid.
+      expect(contentOpacity(tester), closeTo(0.40, 0.001));
       expect(find.text('100%'), findsWidgets);
-      // Even fully see-through, the rounded outline stays visible.
-      expect(borderAlpha(tester), greaterThanOrEqualTo(0.22));
+      // Even fully see-through, the rounded outline stays visible — but only
+      // faintly, so it does not read as a solid panel.
+      expect(borderAlpha(tester), closeTo(0.14, 0.001));
       expect(
         await fixture.store.metaValue(DesktopWidgetController.opacityKey),
         '0.000',
@@ -545,8 +561,17 @@ void main() {
       final backdrop = tester.widget<DecoratedBox>(
         find.byKey(const ValueKey('desktop-widget-backdrop')),
       );
-      expect((backdrop.decoration as BoxDecoration).gradient, isNotNull);
-      expect(find.byType(BackdropFilter), findsOneWidget);
+      final gradient =
+          (backdrop.decoration as BoxDecoration).gradient! as LinearGradient;
+      // The backing is only there to keep text readable; if its color blocks
+      // get strong the card still looks like a solid panel at 100%
+      // transparency.
+      for (final color in gradient.colors) {
+        expect(color.a, lessThanOrEqualTo(0.20));
+      }
+      // No blur layer: it darkened the near-solid backing and made the card
+      // look less transparent, not more.
+      expect(find.byType(BackdropFilter), findsNothing);
     });
 
     testWidgets('saved opacity restores, clamps and falls back', (

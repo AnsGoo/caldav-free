@@ -146,10 +146,11 @@ void main() {
 
   test('publishes the badge count for open tasks due today', () async {
     final now = DateTime.now();
-    await store.saveTask(
-      task(due: now.add(const Duration(hours: 1))),
-      dirty: false,
-    );
+    // Pin the due time inside today. `now + 1h` rolls into tomorrow after
+    // 23:00, and the badge only counts tasks due before midnight, so this
+    // test used to fail whenever the suite ran late in the evening.
+    final dueToday = DateTime(now.year, now.month, now.day, 23, 59);
+    await store.saveTask(task(due: dueToday), dirty: false);
     await store.saveTask(
       task(id: 't2', due: now.add(const Duration(days: 3))),
       dirty: false,

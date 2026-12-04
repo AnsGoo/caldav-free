@@ -12,6 +12,7 @@ import 'package:caldav_free/platform/desktop_widget_window.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'package:window_manager/window_manager.dart';
 
 class _Adapter implements DesktopWindowAdapter {
   @override
@@ -31,6 +32,9 @@ class _Adapter implements DesktopWindowAdapter {
 
   @override
   Future<void> startDragging() async {}
+
+  @override
+  Future<void> startResizing(ResizeEdge edge) async {}
 }
 
 void main() {

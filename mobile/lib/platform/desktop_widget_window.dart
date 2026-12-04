@@ -23,11 +23,15 @@ class DesktopWindowStyle {
     required this.widgetMode,
     required this.size,
     this.position,
+    this.minSize,
+    this.maxSize,
   });
 
   final bool widgetMode;
   final Size size;
   final Offset? position;
+  final Size? minSize;
+  final Size? maxSize;
 }
 
 /// Thin seam over window_manager so the controller can be unit tested without
@@ -44,6 +48,7 @@ abstract class DesktopWindowAdapter {
   Future<Offset> getPosition();
   Future<Size> getSize();
   Future<void> startDragging();
+  Future<void> startResizing(ResizeEdge edge);
 }
 
 class WindowManagerAdapter implements DesktopWindowAdapter {
@@ -60,11 +65,16 @@ class WindowManagerAdapter implements DesktopWindowAdapter {
       await windowManager.setAlwaysOnTop(true);
       await windowManager.setSkipTaskbar(true);
       await windowManager.setBackgroundColor(Colors.transparent);
-      await windowManager.setResizable(false);
-      // The full app enforces a 640x480 minimum. Windows clamps setSize() to
-      // that minimum, so a widget would stay full-sized and its compact layout
-      // would scatter across a large window. Clear the floor before shrinking.
-      await windowManager.setMinimumSize(const Size(0, 0));
+      // Resizable must stay true: on Windows the resize edges rely on the
+      // WS_THICKFRAME style, which setResizable(false) strips. The explicit
+      // min/max below constrain the size instead.
+      await windowManager.setResizable(true);
+      if (style.minSize != null) {
+        await windowManager.setMinimumSize(style.minSize!);
+      }
+      if (style.maxSize != null) {
+        await windowManager.setMaximumSize(style.maxSize!);
+      }
       await windowManager.setSize(style.size);
       if (style.position != null) {
         await windowManager.setPosition(style.position!);
@@ -76,8 +86,15 @@ class WindowManagerAdapter implements DesktopWindowAdapter {
     await windowManager.setSkipTaskbar(false);
     await windowManager.setResizable(true);
     await windowManager.setMinimumSize(const Size(640, 480));
+    // The plugin's native layer ignores negative maxima, so use a large but
+    // positive bound to lift the widget's small cap when returning to the app.
+    await windowManager.setMaximumSize(const Size(8192, 8192));
     await windowManager.setSize(style.size);
   }
+
+  @override
+  Future<void> startResizing(ResizeEdge edge) =>
+      windowManager.startResizing(edge);
 
   @override
   Future<Offset> getPosition() => windowManager.getPosition();
@@ -108,6 +125,9 @@ class NoopDesktopWindowAdapter implements DesktopWindowAdapter {
 
   @override
   Future<void> startDragging() async {}
+
+  @override
+  Future<void> startResizing(ResizeEdge edge) async {}
 }
 
 /// Owns the single-window dual-mode state: a compact transparent desktop
@@ -127,7 +147,10 @@ class DesktopWidgetController extends ChangeNotifier {
   static const modeKey = 'desktop_widget_mode';
   static const positionKey = 'desktop_widget_position';
   static const appSizeKey = 'desktop_widget_app_size';
+  static const widgetSizeKey = 'desktop_widget_size';
   static const widgetSize = Size(340, 268);
+  static const minWidgetSize = Size(260, 200);
+  static const maxWidgetSize = Size(720, 560);
   static const defaultAppSize = Size(1100, 760);
 
   final LocalStore _store;
@@ -186,20 +209,61 @@ class DesktopWidgetController extends ChangeNotifier {
 
   Future<void> startDragging() => _adapter.startDragging();
 
+  /// Called from a resize handle on the widget card. The native resize loop
+  /// runs inside window_manager; [persistResizedSize] stores the final size.
+  Future<void> startResizing(ResizeEdge edge) => _adapter.startResizing(edge);
+
+  /// Reads the actual window size after a native resize and clamps/stores it
+  /// so the next launch restores what the user chose.
+  Future<void> persistResizedSize() async {
+    if (!_enabled || !isWidgetMode) return;
+    final size = await _adapter.getSize();
+    final clamped = Size(
+      size.width.clamp(minWidgetSize.width, maxWidgetSize.width),
+      size.height.clamp(minWidgetSize.height, maxWidgetSize.height),
+    );
+    await _store.putMeta(
+      widgetSizeKey,
+      '${clamped.width.toInt()},${clamped.height.toInt()}',
+    );
+  }
+
   Future<void> _apply({required bool restorePosition}) async {
     Offset? position;
     if (restorePosition) {
       position = _readOffset(await _store.metaValue(positionKey));
     }
-    final size = isWidgetMode
-        ? widgetSize
-        : _readSize(await _store.metaValue(appSizeKey));
+    Size size;
+    Size? minSize;
+    Size? maxSize;
+    if (isWidgetMode) {
+      size = _readWidgetSize(await _store.metaValue(widgetSizeKey));
+      minSize = minWidgetSize;
+      maxSize = maxWidgetSize;
+    } else {
+      size = _readSize(await _store.metaValue(appSizeKey));
+    }
     await _adapter.apply(
       DesktopWindowStyle(
         widgetMode: isWidgetMode,
         size: size,
         position: position,
+        minSize: minSize,
+        maxSize: maxSize,
       ),
+    );
+  }
+
+  static Size _readWidgetSize(String? raw) {
+    if (raw == null) return widgetSize;
+    final parts = raw.split(',');
+    if (parts.length != 2) return widgetSize;
+    final w = double.tryParse(parts[0]);
+    final h = double.tryParse(parts[1]);
+    if (w == null || h == null) return widgetSize;
+    return Size(
+      w.clamp(minWidgetSize.width, maxWidgetSize.width),
+      h.clamp(minWidgetSize.height, maxWidgetSize.height),
     );
   }
 

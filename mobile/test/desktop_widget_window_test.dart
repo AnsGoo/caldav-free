@@ -2,12 +2,15 @@ import 'package:caldav_free/data/db/local_store.dart';
 import 'package:caldav_free/platform/desktop_widget_window.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:window_manager/window_manager.dart';
 
 class _FakeAdapter implements DesktopWindowAdapter {
   final List<DesktopWindowStyle> styles = <DesktopWindowStyle>[];
   final List<String> calls = <String>[];
   int ensureCount = 0;
   int dragCount = 0;
+  int resizeCount = 0;
+  ResizeEdge? lastResizeEdge;
   Offset position = const Offset(200, 150);
   Size size = const Size(900, 700);
 
@@ -34,6 +37,12 @@ class _FakeAdapter implements DesktopWindowAdapter {
 
   @override
   Future<void> startDragging() async => dragCount++;
+
+  @override
+  Future<void> startResizing(ResizeEdge edge) async {
+    resizeCount++;
+    lastResizeEdge = edge;
+  }
 }
 
 class _ThrowingApplyAdapter implements DesktopWindowAdapter {
@@ -56,6 +65,9 @@ class _ThrowingApplyAdapter implements DesktopWindowAdapter {
 
   @override
   Future<void> startDragging() async {}
+
+  @override
+  Future<void> startResizing(ResizeEdge edge) async {}
 }
 
 void main() {
@@ -85,6 +97,88 @@ void main() {
     expect(adapter.styles.single.widgetMode, isTrue);
     expect(adapter.styles.single.size, DesktopWidgetController.widgetSize);
     expect(adapter.styles.single.position, const Offset(120, 80));
+    expect(
+      adapter.styles.single.minSize,
+      DesktopWidgetController.minWidgetSize,
+    );
+    expect(
+      adapter.styles.single.maxSize,
+      DesktopWidgetController.maxWidgetSize,
+    );
+  });
+
+  test('resize forwards the edge and persists a clamped size', () async {
+    final store = LocalStore.memory();
+    final adapter = _FakeAdapter();
+    final controller = DesktopWidgetController(
+      store,
+      adapter: adapter,
+      enabled: true,
+    );
+    await controller.initialize();
+
+    await controller.setWidgetMode(true);
+    await controller.startResizing(ResizeEdge.bottomRight);
+    expect(adapter.resizeCount, 1);
+    expect(adapter.lastResizeEdge, ResizeEdge.bottomRight);
+
+    // A native resize within bounds is stored verbatim.
+    adapter.size = const Size(480, 400);
+    await controller.persistResizedSize();
+    expect(
+      await store.metaValue(DesktopWidgetController.widgetSizeKey),
+      '480,400',
+    );
+
+    // Too small is clamped up to the widget minimum.
+    adapter.size = const Size(40, 30);
+    await controller.persistResizedSize();
+    expect(
+      await store.metaValue(DesktopWidgetController.widgetSizeKey),
+      '260,200',
+    );
+
+    // Too large is clamped down to the widget maximum.
+    adapter.size = const Size(2000, 1500);
+    await controller.persistResizedSize();
+    expect(
+      await store.metaValue(DesktopWidgetController.widgetSizeKey),
+      '720,560',
+    );
+  });
+
+  test('restores a persisted widget size within bounds', () async {
+    final store = LocalStore.memory();
+    await store.putMeta(DesktopWidgetController.modeKey, '1');
+    await store.putMeta(DesktopWidgetController.widgetSizeKey, '500,360');
+    final adapter = _FakeAdapter();
+    final controller = DesktopWidgetController(
+      store,
+      adapter: adapter,
+      enabled: true,
+    );
+
+    await controller.initialize();
+    await controller.applyWindowStateAfterFirstFrame();
+
+    expect(adapter.styles.single.size, const Size(500, 360));
+  });
+
+  test('out-of-range persisted widget size is clamped on restore', () async {
+    final store = LocalStore.memory();
+    await store.putMeta(DesktopWidgetController.modeKey, '1');
+    await store.putMeta(DesktopWidgetController.widgetSizeKey, '10,10');
+    final adapter = _FakeAdapter();
+    final controller = DesktopWidgetController(
+      store,
+      adapter: adapter,
+      enabled: true,
+    );
+
+    await controller.initialize();
+    await controller.applyWindowStateAfterFirstFrame();
+
+    expect(adapter.styles.single.size, DesktopWidgetController.minWidgetSize);
   });
 
   test('switching modes persists window geometry', () async {

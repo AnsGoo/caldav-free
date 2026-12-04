@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:window_manager/window_manager.dart';
 
 import '../../app_state.dart';
 import '../../core/models.dart';
@@ -14,7 +15,8 @@ class DesktopWidgetPage extends StatefulWidget {
   State<DesktopWidgetPage> createState() => _DesktopWidgetPageState();
 }
 
-class _DesktopWidgetPageState extends State<DesktopWidgetPage> {
+class _DesktopWidgetPageState extends State<DesktopWidgetPage>
+    with WindowListener {
   int _section = 0;
   bool _adding = false;
   final TextEditingController _input = TextEditingController();
@@ -28,9 +30,24 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    windowManager.addListener(this);
+  }
+
+  @override
   void dispose() {
+    windowManager.removeListener(this);
     _input.dispose();
     super.dispose();
+  }
+
+  @override
+  void onWindowResized() {
+    // Native resize is a modal loop; the resized event is the only signal the
+    // Dart side gets. Store the clamped size for the next launch.
+    if (!mounted) return;
+    context.read<DesktopWidgetController>().persistResizedSize();
   }
 
   @override
@@ -41,93 +58,204 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage> {
 
     return Material(
       color: Colors.transparent,
-      child: Container(
-        decoration: BoxDecoration(
-          // Fully opaque: a translucent surface lets whatever is behind the
-          // always-on-top window bleed through and makes text unreadable.
-          color: scheme.surface,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: scheme.outlineVariant, width: 1),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            GestureDetector(
-              onPanDown: (_) => mode.startDragging(),
-              behavior: HitTestBehavior.opaque,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 10, 6, 6),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.widgets_outlined,
-                      size: 16,
-                      color: scheme.primary,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      'caldav-free',
-                      style: Theme.of(context).textTheme.labelLarge,
-                    ),
-                    const Spacer(),
-                    IconButton(
-                      tooltip: '打开完整应用',
-                      icon: const Icon(Icons.open_in_full, size: 16),
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () => mode.setWidgetMode(false),
-                    ),
-                  ],
-                ),
+      child: Stack(
+        children: [
+          GestureDetector(
+            // A drag on any blank spot moves the card. Child buttons/list
+            // items win the gesture arena on tap, so they stay interactive.
+            onPanStart: (_) => mode.startDragging(),
+            behavior: HitTestBehavior.opaque,
+            child: Container(
+              decoration: BoxDecoration(
+                // Fully opaque: a translucent surface lets whatever is behind
+                // the always-on-top window bleed through and makes text
+                // unreadable.
+                color: scheme.surface,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: scheme.outlineVariant, width: 1),
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: Row(
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  for (var i = 0; i < _sections.length; i++)
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 2),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(8),
-                          onTap: () => setState(() => _section = i),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 5),
-                            decoration: BoxDecoration(
-                              color: i == _section
-                                  ? scheme.primaryContainer
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Icon(
-                              _icons[i],
-                              size: 15,
-                              color: i == _section
-                                  ? scheme.onPrimaryContainer
-                                  : scheme.onSurfaceVariant,
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 6, 6),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.widgets_outlined,
+                          size: 16,
+                          color: scheme.primary,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          'caldav-free',
+                          style: Theme.of(context).textTheme.labelLarge,
+                        ),
+                        const Spacer(),
+                        IconButton(
+                          tooltip: '打开完整应用',
+                          icon: const Icon(Icons.open_in_full, size: 16),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => mode.setWidgetMode(false),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Row(
+                      children: [
+                        for (var i = 0; i < _sections.length; i++)
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 2,
+                              ),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: () => setState(() => _section = i),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: i == _section
+                                        ? scheme.primaryContainer
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Icon(
+                                    _icons[i],
+                                    size: 15,
+                                    color: i == _section
+                                        ? scheme.onPrimaryContainer
+                                        : scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
                             ),
                           ),
-                        ),
-                      ),
+                      ],
                     ),
+                  ),
+                  const Divider(height: 8),
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+                      child: switch (_section) {
+                        0 => _taskSection(app),
+                        1 => _habitSection(app),
+                        2 => _countdownSection(app),
+                        _ => _focusSection(app, mode),
+                      },
+                    ),
+                  ),
                 ],
               ),
             ),
-            const Divider(height: 8),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
-                child: switch (_section) {
-                  0 => _taskSection(app),
-                  1 => _habitSection(app),
-                  2 => _countdownSection(app),
-                  _ => _focusSection(app, mode),
-                },
+          ),
+          // Resize handles sit above the card so they capture edge drags.
+          // On Windows the native resize loop needs WS_THICKFRAME, which the
+          // adapter keeps enabled for frameless widget mode.
+          for (final edge in ResizeEdge.values) _resizeHandle(edge, mode),
+          // Visual affordance for the most-used corner.
+          Positioned(
+            right: 3,
+            bottom: 3,
+            child: IgnorePointer(
+              child: Icon(
+                Icons.west,
+                size: 11,
+                color: scheme.onSurfaceVariant.withValues(alpha: 0.5),
               ),
             ),
-          ],
-        ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// A thin edge/corner strip that starts the native resize loop on drag.
+  /// Positioned needs exactly two constraints per axis, so each edge is
+  /// spelled out explicitly.
+  Widget _resizeHandle(ResizeEdge edge, DesktopWidgetController mode) {
+    const t = 10.0; // edge thickness
+    const c = 18.0; // corner size
+    final double? left;
+    final double? right;
+    final double? width;
+    final double? top;
+    final double? bottom;
+    final double? height;
+    switch (edge) {
+      case ResizeEdge.top:
+        left = t;
+        right = t;
+        width = null;
+        top = 0;
+        bottom = null;
+        height = t;
+      case ResizeEdge.bottom:
+        left = t;
+        right = t;
+        width = null;
+        top = null;
+        bottom = 0;
+        height = t;
+      case ResizeEdge.left:
+        left = 0;
+        right = null;
+        width = t;
+        top = t;
+        bottom = t;
+        height = null;
+      case ResizeEdge.right:
+        left = null;
+        right = 0;
+        width = t;
+        top = t;
+        bottom = t;
+        height = null;
+      case ResizeEdge.topLeft:
+        left = 0;
+        right = null;
+        width = c;
+        top = 0;
+        bottom = null;
+        height = c;
+      case ResizeEdge.topRight:
+        left = null;
+        right = 0;
+        width = c;
+        top = 0;
+        bottom = null;
+        height = c;
+      case ResizeEdge.bottomLeft:
+        left = 0;
+        right = null;
+        width = c;
+        top = null;
+        bottom = 0;
+        height = c;
+      case ResizeEdge.bottomRight:
+        left = null;
+        right = 0;
+        width = c;
+        top = null;
+        bottom = 0;
+        height = c;
+    }
+    return Positioned(
+      left: left,
+      right: right,
+      top: top,
+      bottom: bottom,
+      width: width,
+      height: height,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onPanDown: (_) => mode.startResizing(edge),
       ),
     );
   }

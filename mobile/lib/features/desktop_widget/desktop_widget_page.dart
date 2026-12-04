@@ -44,6 +44,19 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
     windowManager.addListener(this);
   }
 
+  /// 磨砂玻璃的材质（亮/暗）要跟随应用主题，而不是系统外观：应用被强制
+  /// 成深色时，窗口背后那层不能用浅色磨砂。
+  bool? _lastDark;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    if (dark == _lastDark) return;
+    _lastDark = dark;
+    context.read<DesktopWidgetController>().syncGlass(dark: dark);
+  }
+
   @override
   void dispose() {
     _resizePersistDebounce?.cancel();
@@ -71,19 +84,26 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
+    // macOS 的窗口背后是真实的磨砂玻璃，卡片能真透过去；Windows 没有这层
+    // 原生背景，只能靠应用内的不透明背板托住文字。
+    final glassy = mode.supportsNativeGlass;
+    // 有磨砂时色块只留一点品牌色（否则等于在玻璃上又糊了一层），没有磨砂
+    // 时保持原来的浓度。
+    final tint = glassy ? 0.45 : 1.0;
+    final minBorder = glassy ? 0.24 : 0.14;
 
     return Material(
-      // 硬约束：整个窗口（包括卡片圆角外的四个角）都必须不透明。卡片
-      // 半透明时透出来的只能是下面这层应用内背板，绝不是桌面壁纸。
+      // 磨砂玻璃平台：根层必须真透明，否则 Flutter 会把原生模糊整个盖住，
+      // 透明度又变回「换一块纯色」。没有原生玻璃的平台：根层保持不透明，
+      // 卡片透出来的只能是应用自己画的背板，绝不是桌面壁纸。
       key: const ValueKey('desktop-widget-surface'),
-      color: scheme.surfaceContainerHighest,
+      color: glassy ? Colors.transparent : scheme.surfaceContainerHighest,
       child: Stack(
         children: [
           // 一层有层次的色块背板。卡片 alpha 越低，这些色块就越明显；
-          // 100% 透明度时卡片底色完全消失，和圆角外融为一体，只剩文字。
-          // 不用 BackdropFilter：它背后就是这层纯色渐变，模糊没有细节
-          // 可糊，反而会把卡片区域压暗压灰（实测 alpha=0 时比圆角外更暗），
-          // 是「透明度不够」的直接原因之一。
+          // 100% 透明度时卡片底色完全消失，只剩文字浮在磨砂玻璃上。
+          // 不用 BackdropFilter：Flutter 的模糊只作用于本图层内的内容，
+          // 采样不到窗口背后的桌面，加了只会把卡片压暗压灰。
           Positioned.fill(
             child: DecoratedBox(
               key: const ValueKey('desktop-widget-backdrop'),
@@ -92,10 +112,12 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                   colors: [
-                    // 背板只负责证明「这里有东西」和托住文字，不能自己抢
-                    // 视觉重量：色块一浓，透明度拉满时看起来仍是一块实心面板。
-                    scheme.primary.withValues(alpha: isDark ? 0.20 : 0.13),
-                    scheme.secondary.withValues(alpha: isDark ? 0.10 : 0.06),
+                    scheme.primary.withValues(
+                      alpha: (isDark ? 0.20 : 0.13) * tint,
+                    ),
+                    scheme.secondary.withValues(
+                      alpha: (isDark ? 0.10 : 0.06) * tint,
+                    ),
                     Colors.transparent,
                   ],
                   stops: const [0, 0.45, 1],
@@ -107,7 +129,9 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
                     center: const Alignment(0.95, 0.95),
                     radius: 1.0,
                     colors: [
-                      scheme.tertiary.withValues(alpha: isDark ? 0.18 : 0.10),
+                      scheme.tertiary.withValues(
+                        alpha: (isDark ? 0.18 : 0.10) * tint,
+                      ),
                       Colors.transparent,
                     ],
                   ),
@@ -131,10 +155,12 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
                     // Keep the rounded outline visible even at 100%
                     // transparency, otherwise the card loses its shape — but
                     // keep it faint: a strong outline reads as a solid panel
-                    // and undoes the whole point of the slider.
+                    // and undoes the whole point of the slider. On glass the
+                    // outline needs a bit more weight to read against a
+                    // blurred wallpaper.
                     color: scheme.outlineVariant.withValues(
-                      alpha: mode.widgetOpacity < 0.14
-                          ? 0.14
+                      alpha: mode.widgetOpacity < minBorder
+                          ? minBorder
                           : mode.widgetOpacity,
                     ),
                     width: 1,
@@ -143,12 +169,12 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
                 clipBehavior: Clip.antiAlias,
                 child: Opacity(
                   key: const ValueKey('desktop-widget-content'),
-                  // 透明度不只作用在卡片底色上：文字、图标、选中 tab 的
-                  // 实色底和分隔线也一起下沉，否则它们保持满不透明，
-                  // 整张卡片看起来仍然是「实」的，只有底色在变。
-                  // 下限压到 40%：拖到 100% 时内容要明显退到背景里，而不
-                  // 只是「淡了一点」。
-                  opacity: 0.40 + 0.60 * mode.widgetOpacity,
+                  // 有真磨砂时，文字浮在模糊的桌面光斑上，必须保持足够实
+                  // 才读得清，透明度只轻微带动内容；没有磨砂时内容要靠
+                  // 下沉来表达通透，否则文字满不透明看起来仍是实心面板。
+                  opacity: glassy
+                      ? 0.80 + 0.20 * mode.widgetOpacity
+                      : 0.40 + 0.60 * mode.widgetOpacity,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [

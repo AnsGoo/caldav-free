@@ -528,7 +528,10 @@ void main() {
     for (final id in created) {
       expect(tasks.where((task) => task.id == id).length, 1);
     }
-    expect(deviceC.store.listsSnapshot().where((list) => list.isInbox).length, 1);
+    expect(
+      deviceC.store.listsSnapshot().where((list) => list.isInbox).length,
+      1,
+    );
     expect(deviceC.store.pendingCount, 0);
   });
 

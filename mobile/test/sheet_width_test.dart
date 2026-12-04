@@ -6,7 +6,10 @@ import 'package:flutter_test/flutter_test.dart';
 const _contentKey = Key('sheet-content');
 
 Future<void> _openSheet(WidgetTester tester, Size logicalSize) async {
-  tester.view.physicalSize = Size(logicalSize.width * 3, logicalSize.height * 3);
+  tester.view.physicalSize = Size(
+    logicalSize.width * 3,
+    logicalSize.height * 3,
+  );
   tester.view.devicePixelRatio = 3.0;
   addTearDown(tester.view.reset);
 
@@ -37,7 +40,9 @@ Future<void> _openSheet(WidgetTester tester, Size logicalSize) async {
 }
 
 void main() {
-  testWidgets('sheets fill the full width on a landscape phone', (tester) async {
+  testWidgets('sheets fill the full width on a landscape phone', (
+    tester,
+  ) async {
     await _openSheet(tester, const Size(874, 402));
 
     // M3 默认把弹窗限制在 640dp，横屏两侧各空 117dp；手机应铺满。

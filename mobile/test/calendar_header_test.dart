@@ -19,16 +19,18 @@ Future<void> _openCalendar(WidgetTester tester, Size logicalSize) async {
       updatedAt: DateTime.now().toUtc(),
     ),
   );
-  final app = AppState(
-    store: store,
-    credentials: MemoryCredentialsStore(),
-    repository: TaskRepository(store),
-  )..session = Session(
-      baseUrl: 'http://example.test',
-      username: 'demo',
-      password: 'secret',
-      deviceId: 'device-test',
-    );
+  final app =
+      AppState(
+          store: store,
+          credentials: MemoryCredentialsStore(),
+          repository: TaskRepository(store),
+        )
+        ..session = Session(
+          baseUrl: 'http://example.test',
+          username: 'demo',
+          password: 'secret',
+          deviceId: 'device-test',
+        );
   addTearDown(() async {
     app.dispose();
     await store.dispose();
@@ -57,7 +59,9 @@ Future<void> _openCalendar(WidgetTester tester, Size logicalSize) async {
 }
 
 void main() {
-  testWidgets('portrait title and arrows share the app bar row', (tester) async {
+  testWidgets('portrait title and arrows share the app bar row', (
+    tester,
+  ) async {
     await _openCalendar(tester, const Size(402, 874));
 
     final title = tester.getRect(find.text('日历'));

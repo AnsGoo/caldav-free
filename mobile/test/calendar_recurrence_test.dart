@@ -21,11 +21,7 @@ void main() {
     addTearDown(tester.view.reset);
     final store = LocalStore.memory();
     await store.saveList(
-      TaskListItem(
-        id: 'work-1',
-        name: '工作',
-        updatedAt: DateTime.now().toUtc(),
-      ),
+      TaskListItem(id: 'work-1', name: '工作', updatedAt: DateTime.now().toUtc()),
     );
     for (final task in tasks) {
       await store.saveTask(task, dirty: false);
@@ -103,9 +99,7 @@ void main() {
     expect(find.text('0 项'), findsNWidgets(3));
   });
 
-  testWidgets('a one-off task still shows once on its due day', (
-    tester,
-  ) async {
+  testWidgets('a one-off task still shows once on its due day', (tester) async {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     await pumpCalendar(
@@ -139,7 +133,10 @@ void main() {
           id: 'meeting',
           listId: 'work-1',
           title: '晚上十点开会',
-          dueAt: today.subtract(const Duration(days: 5)).add(const Duration(hours: 22)).toUtc(),
+          dueAt: today
+              .subtract(const Duration(days: 5))
+              .add(const Duration(hours: 22))
+              .toUtc(),
           recurrence: 'FREQ=DAILY',
           updatedAt: now.toUtc(),
         ),

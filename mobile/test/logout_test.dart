@@ -23,26 +23,28 @@ Future<void> _stopReminders(AppState app) async {
 }
 
 void main() {
-  test('disconnect leaves the account even when credential storage throws',
-      () async {
-    final store = LocalStore.memory();
-    final credentials = _ThrowingCredentialsStore(storedSession: _session);
-    final app = AppState(
-      store: store,
-      credentials: credentials,
-      repository: TaskRepository(store),
-    )..session = _session;
-    addTearDown(() async {
-      await _stopReminders(app);
-      app.dispose();
-      await store.dispose();
-    });
+  test(
+    'disconnect leaves the account even when credential storage throws',
+    () async {
+      final store = LocalStore.memory();
+      final credentials = _ThrowingCredentialsStore(storedSession: _session);
+      final app = AppState(
+        store: store,
+        credentials: credentials,
+        repository: TaskRepository(store),
+      )..session = _session;
+      addTearDown(() async {
+        await _stopReminders(app);
+        app.dispose();
+        await store.dispose();
+      });
 
-    await expectLater(app.disconnect(), throwsStateError);
+      await expectLater(app.disconnect(), throwsStateError);
 
-    expect(app.session, isNull);
-    expect(credentials.invalidated, isTrue);
-  });
+      expect(app.session, isNull);
+      expect(credentials.invalidated, isTrue);
+    },
+  );
 
   test('reminder stop finishes even while its task stream is idle', () async {
     final store = LocalStore.memory();
@@ -53,9 +55,7 @@ void main() {
     addTearDown(store.dispose);
 
     await scheduler.start();
-    await scheduler
-        .stop(cancelAll: true)
-        .timeout(const Duration(seconds: 2));
+    await scheduler.stop(cancelAll: true).timeout(const Duration(seconds: 2));
   });
 
   testWidgets('task page more menu no longer offers logout', (tester) async {

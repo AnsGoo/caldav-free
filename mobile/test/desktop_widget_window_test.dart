@@ -65,6 +65,26 @@ class _FakeAdapter implements DesktopWindowAdapter {
     lockedMin = minSize;
     lockedMax = maxSize;
   }
+
+  @override
+  bool get supportsNativeGlass => glassSupported;
+
+  bool glassSupported = true;
+  bool? glassEnabled;
+  double? glassFrost;
+  bool? glassDark;
+
+  @override
+  Future<void> setWidgetGlass({
+    required bool enabled,
+    required double frost,
+    required bool dark,
+  }) async {
+    calls.add('glass');
+    glassEnabled = enabled;
+    glassFrost = frost;
+    glassDark = dark;
+  }
 }
 
 class _ThrowingApplyAdapter implements DesktopWindowAdapter {
@@ -103,6 +123,16 @@ class _ThrowingApplyAdapter implements DesktopWindowAdapter {
 
   @override
   bool get dragsFromContent => false;
+
+  @override
+  bool get supportsNativeGlass => false;
+
+  @override
+  Future<void> setWidgetGlass({
+    required bool enabled,
+    required double frost,
+    required bool dark,
+  }) async {}
 }
 
 void main() {
@@ -128,7 +158,10 @@ void main() {
 
     expect(adapter.ensureCount, 1);
     // ready must precede apply: setSkipTaskbar crashes natively otherwise.
-    expect(adapter.calls, ['init', 'ready', 'apply']);
+    // Glass comes last: the runner must reshape the window before the frosted
+    // backdrop is switched on.
+    expect(adapter.calls, ['init', 'ready', 'apply', 'glass']);
+    expect(adapter.glassEnabled, isTrue);
     expect(adapter.styles.single.widgetMode, isTrue);
     expect(adapter.styles.single.size, DesktopWidgetController.widgetSize);
     expect(adapter.styles.single.position, const Offset(120, 80));
@@ -517,6 +550,38 @@ void main() {
       expect(adapter.locked, isTrue);
       expect(adapter.lockedMin, const Size(340, 268));
       expect(adapter.lockedMax, const Size(340, 268));
+    });
+
+    test('frost follows the mode and the transparency slider', () async {
+      final store = LocalStore.memory();
+      final adapter = _FakeAdapter();
+      final controller = DesktopWidgetController(
+        store,
+        adapter: adapter,
+        enabled: true,
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await store.dispose();
+      });
+
+      // Full app: glass off, so the window stays the opaque system window.
+      await controller.syncGlass(dark: true);
+      expect(adapter.glassEnabled, isFalse);
+      expect(adapter.glassDark, isTrue);
+
+      controller.isWidgetMode = true;
+      await controller.setWidgetOpacity(0);
+      expect(adapter.glassEnabled, isTrue);
+      // 100% transparency is the densest frost: the wallpaper must stay
+      // unrecognisable, otherwise the text is unreadable.
+      expect(adapter.glassFrost, closeTo(1.0, 0.001));
+
+      await controller.setWidgetOpacity(1);
+      expect(
+        adapter.glassFrost,
+        closeTo(DesktopWidgetController.minFrost, 0.001),
+      );
     });
   });
 }

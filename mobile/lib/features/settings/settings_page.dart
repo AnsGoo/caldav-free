@@ -216,7 +216,9 @@ class SettingsPage extends StatelessWidget {
                     onTap: () => _sendTestScheduledReminder(context, app),
                   ),
                 ],
-                if (Platform.isAndroid || Platform.isMacOS || Platform.isIOS) ...[
+                if (Platform.isAndroid ||
+                    Platform.isMacOS ||
+                    Platform.isIOS) ...[
                   const Divider(height: 1, indent: 56),
                   _SettingsTile(
                     icon: Icons.settings_outlined,

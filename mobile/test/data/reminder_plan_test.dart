@@ -28,10 +28,9 @@ void main() {
 
   test('builds one notification per offset, earliest first', () {
     final due = DateTime.utc(2026, 10, 25, 12);
-    final plan = buildReminderPlan(
-      [task(due: due, reminders: const [60, 0, 30])],
-      now: now,
-    );
+    final plan = buildReminderPlan([
+      task(due: due, reminders: const [60, 0, 30]),
+    ], now: now);
     expect(plan.map((item) => item.at).toList(), [
       DateTime.utc(2026, 10, 25, 11),
       DateTime.utc(2026, 10, 25, 11, 30),
@@ -63,23 +62,20 @@ void main() {
       reminderOffsets: const [0],
       updatedAt: now,
     );
-    final plan = buildReminderPlan(
-      [past, completed, deleted, noDue, note],
-      now: now,
-    );
+    final plan = buildReminderPlan([
+      past,
+      completed,
+      deleted,
+      noDue,
+      note,
+    ], now: now);
     expect(plan, isEmpty);
   });
 
   test('skips reminders outside the scheduling window', () {
-    final plan = buildReminderPlan(
-      [
-        task(
-          due: now.add(const Duration(days: 91)),
-          reminders: const [0],
-        ),
-      ],
-      now: now,
-    );
+    final plan = buildReminderPlan([
+      task(due: now.add(const Duration(days: 91)), reminders: const [0]),
+    ], now: now);
     expect(plan, isEmpty);
   });
 
@@ -96,7 +92,9 @@ void main() {
   test('caps the plan at max earliest items', () {
     final due = DateTime.utc(2026, 10, 25, 12);
     final plan = buildReminderPlan(
-      [task(due: due, reminders: const [0, 1, 2, 3, 4, 5])],
+      [
+        task(due: due, reminders: const [0, 1, 2, 3, 4, 5]),
+      ],
       now: now,
       max: 2,
     );
@@ -114,10 +112,7 @@ void main() {
       'reminders': [0, 3],
       'reminderTime': '08:30',
     });
-    final plan = buildCountdownPlan(
-      [item],
-      now: DateTime(2026, 11, 1, 9),
-    );
+    final plan = buildCountdownPlan([item], now: DateTime(2026, 11, 1, 9));
 
     expect(plan.length, 2);
     expect(plan.first.at, DateTime(2026, 11, 7, 8, 30));
@@ -182,7 +177,12 @@ void main() {
       deleted: true,
     );
     expect(
-      buildMissedPlan([done, trash], const <CountdownItem>[], now: now, since: since),
+      buildMissedPlan(
+        [done, trash],
+        const <CountdownItem>[],
+        now: now,
+        since: since,
+      ),
       isEmpty,
     );
   });
@@ -257,7 +257,11 @@ void main() {
     test('ignores tomorrow, completed, deleted and undated rows', () {
       final count = badgeCount([
         task(id: 'later', due: DateTime(2026, 11, 6, 9)),
-        task(id: 'done', due: DateTime(2026, 11, 5, 9), completedAt: DateTime(2026, 11, 5, 10)),
+        task(
+          id: 'done',
+          due: DateTime(2026, 11, 5, 9),
+          completedAt: DateTime(2026, 11, 5, 10),
+        ),
         task(id: 'gone', due: DateTime(2026, 11, 5, 9), deleted: true),
         task(id: 'note', due: null),
       ], now: today);

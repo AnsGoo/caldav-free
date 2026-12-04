@@ -20,16 +20,18 @@ Future<void> _pump(WidgetTester tester) async {
       updatedAt: DateTime.now().toUtc(),
     ),
   );
-  final app = AppState(
-    store: store,
-    credentials: MemoryCredentialsStore(),
-    repository: TaskRepository(store),
-  )..session = Session(
-      baseUrl: 'http://example.test',
-      username: 'demo',
-      password: 'secret',
-      deviceId: 'device-test',
-    );
+  final app =
+      AppState(
+          store: store,
+          credentials: MemoryCredentialsStore(),
+          repository: TaskRepository(store),
+        )
+        ..session = Session(
+          baseUrl: 'http://example.test',
+          username: 'demo',
+          password: 'secret',
+          deviceId: 'device-test',
+        );
   addTearDown(() async {
     app.dispose();
     await store.dispose();
@@ -64,7 +66,9 @@ void main() {
     expect(button.center.dy, inInclusiveRange(appBar.top, appBar.bottom));
   });
 
-  testWidgets('view menu offers all three layouts and switches', (tester) async {
+  testWidgets('view menu offers all three layouts and switches', (
+    tester,
+  ) async {
     await _pump(tester);
 
     await tester.tap(find.byTooltip('切换视图'));

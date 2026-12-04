@@ -9,7 +9,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
-Future<void> _pumpLandscape(WidgetTester tester, FakeViewPadding padding) async {
+Future<void> _pumpLandscape(
+  WidgetTester tester,
+  FakeViewPadding padding,
+) async {
   final store = LocalStore.memory();
   await store.saveList(
     TaskListItem(
@@ -19,16 +22,18 @@ Future<void> _pumpLandscape(WidgetTester tester, FakeViewPadding padding) async 
       updatedAt: DateTime.now().toUtc(),
     ),
   );
-  final app = AppState(
-    store: store,
-    credentials: MemoryCredentialsStore(),
-    repository: TaskRepository(store),
-  )..session = Session(
-      baseUrl: 'http://example.test',
-      username: 'demo',
-      password: 'secret',
-      deviceId: 'device-test',
-    );
+  final app =
+      AppState(
+          store: store,
+          credentials: MemoryCredentialsStore(),
+          repository: TaskRepository(store),
+        )
+        ..session = Session(
+          baseUrl: 'http://example.test',
+          username: 'demo',
+          password: 'secret',
+          deviceId: 'device-test',
+        );
   addTearDown(() async {
     app.dispose();
     await store.dispose();
@@ -56,7 +61,10 @@ void main() {
   // 刘海可能在左侧也可能在右侧；快速添加条两种方向都应铺到屏幕右边缘。
   for (final (name, padding) in [
     ('notch on the left', const FakeViewPadding(left: 59 * 3, bottom: 21 * 3)),
-    ('notch on the right', const FakeViewPadding(right: 59 * 3, bottom: 21 * 3)),
+    (
+      'notch on the right',
+      const FakeViewPadding(right: 59 * 3, bottom: 21 * 3),
+    ),
   ]) {
     testWidgets('quick add bar fills the width with $name', (tester) async {
       await _pumpLandscape(tester, padding);

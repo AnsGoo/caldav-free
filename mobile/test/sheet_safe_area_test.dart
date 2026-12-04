@@ -18,7 +18,10 @@ Future<void> _openTallSheet(
   required double topInset,
   double keyboard = 0,
 }) async {
-  tester.view.physicalSize = Size(logicalSize.width * 3, logicalSize.height * 3);
+  tester.view.physicalSize = Size(
+    logicalSize.width * 3,
+    logicalSize.height * 3,
+  );
   tester.view.devicePixelRatio = 3.0;
   tester.view.padding = FakeViewPadding(top: topInset * 3, bottom: 21 * 3);
   tester.view.viewInsets = FakeViewPadding(bottom: keyboard * 3);
@@ -77,16 +80,18 @@ void main() {
         updatedAt: DateTime.now().toUtc(),
       ),
     );
-    final app = AppState(
-      store: store,
-      credentials: MemoryCredentialsStore(),
-      repository: TaskRepository(store),
-    )..session = Session(
-        baseUrl: 'http://example.test',
-        username: 'demo',
-        password: 'secret',
-        deviceId: 'device-test',
-      );
+    final app =
+        AppState(
+            store: store,
+            credentials: MemoryCredentialsStore(),
+            repository: TaskRepository(store),
+          )
+          ..session = Session(
+            baseUrl: 'http://example.test',
+            username: 'demo',
+            password: 'secret',
+            deviceId: 'device-test',
+          );
     addTearDown(() async {
       app.dispose();
       await store.dispose();

@@ -22,16 +22,18 @@ Future<void> _openBoard(WidgetTester tester, Size logicalSize) async {
       ),
     );
   }
-  final app = AppState(
-    store: store,
-    credentials: MemoryCredentialsStore(),
-    repository: TaskRepository(store),
-  )..session = Session(
-      baseUrl: 'http://example.test',
-      username: 'demo',
-      password: 'secret',
-      deviceId: 'device-test',
-    );
+  final app =
+      AppState(
+          store: store,
+          credentials: MemoryCredentialsStore(),
+          repository: TaskRepository(store),
+        )
+        ..session = Session(
+          baseUrl: 'http://example.test',
+          username: 'demo',
+          password: 'secret',
+          deviceId: 'device-test',
+        );
   addTearDown(() async {
     app.dispose();
     await store.dispose();

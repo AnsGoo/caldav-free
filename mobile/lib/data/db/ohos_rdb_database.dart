@@ -126,7 +126,9 @@ class OhosRdbDelegate extends DatabaseDelegate {
   Future<void> _release() async {
     final name = 's$_savepointDepth';
     _savepointDepth--;
-    await _channel.invokeMethod<void>('release', <String, Object?>{'name': name});
+    await _channel.invokeMethod<void>('release', <String, Object?>{
+      'name': name,
+    });
   }
 
   Future<void> _rollbackTo() async {
@@ -218,18 +220,19 @@ class _RdbTransactionDelegate extends SupportedTransactionDelegate {
 
   @override
   FutureOr<void> Function(QueryDelegate, Future<void> Function(QueryDelegate))?
-  get startNested => (QueryDelegate outer, Future<void> Function(QueryDelegate) block) async {
-    await _db._savepoint();
-    try {
-      await block(outer);
-      await _db._release();
-    } catch (_) {
-      try {
-        await _db._rollbackTo();
-      } catch (_) {
-        // 同上：保留原始异常。
-      }
-      rethrow;
-    }
-  };
+  get startNested =>
+      (QueryDelegate outer, Future<void> Function(QueryDelegate) block) async {
+        await _db._savepoint();
+        try {
+          await block(outer);
+          await _db._release();
+        } catch (_) {
+          try {
+            await _db._rollbackTo();
+          } catch (_) {
+            // 同上：保留原始异常。
+          }
+          rethrow;
+        }
+      };
 }

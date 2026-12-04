@@ -171,9 +171,7 @@ void main() {
     expect(find.text('买牛奶'), findsNothing);
   });
 
-  testWidgets('layout switcher renders board and matrix', (
-    tester,
-  ) async {
+  testWidgets('layout switcher renders board and matrix', (tester) async {
     tester.view
       ..devicePixelRatio = 1
       ..physicalSize = const Size(1200, 900);
@@ -340,8 +338,13 @@ void main() {
     await store.saveList(
       TaskListItem(id: 'work-1', name: '工作', updatedAt: now),
     );
-    Future<void> seed(String id, String title, int priority,
-        {bool completed = false, DateTime? due}) => store.saveTask(
+    Future<void> seed(
+      String id,
+      String title,
+      int priority, {
+      bool completed = false,
+      DateTime? due,
+    }) => store.saveTask(
       TaskItem(
         id: id,
         listId: 'work-1',
@@ -723,61 +726,62 @@ void main() {
     expect(added.single.title, '写周报');
   });
 
-  testWidgets('list filtering uses the side pane on wide and a funnel on mobile', (
-    tester,
-  ) async {
-    addTearDown(tester.view.reset);
-    Future<void> pumpTasks(Size size) async {
-      tester.view
-        ..devicePixelRatio = 1
-        ..physicalSize = size;
-      final store = LocalStore.memory();
-      await store.saveList(
-        TaskListItem(
-          id: 'work-1',
-          name: '工作',
-          updatedAt: DateTime.now().toUtc(),
-        ),
-      );
-      final app = AppState(
-        store: store,
-        credentials: MemoryCredentialsStore(),
-        repository: TaskRepository(store),
-      );
-      addTearDown(() async {
-        app.dispose();
-        await store.dispose();
-      });
-      await tester.pumpWidget(
-        ChangeNotifierProvider<AppState>.value(
-          value: app,
-          child: const MaterialApp(home: TasksPage()),
-        ),
-      );
+  testWidgets(
+    'list filtering uses the side pane on wide and a funnel on mobile',
+    (tester) async {
+      addTearDown(tester.view.reset);
+      Future<void> pumpTasks(Size size) async {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = size;
+        final store = LocalStore.memory();
+        await store.saveList(
+          TaskListItem(
+            id: 'work-1',
+            name: '工作',
+            updatedAt: DateTime.now().toUtc(),
+          ),
+        );
+        final app = AppState(
+          store: store,
+          credentials: MemoryCredentialsStore(),
+          repository: TaskRepository(store),
+        );
+        addTearDown(() async {
+          app.dispose();
+          await store.dispose();
+        });
+        await tester.pumpWidget(
+          ChangeNotifierProvider<AppState>.value(
+            value: app,
+            child: const MaterialApp(home: TasksPage()),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      // 宽屏的侧栏已经有视图和清单筛选，主区不再出现范围筛选条。
+      await pumpTasks(const Size(1200, 900));
+      expect(find.text('范围'), findsNothing);
+      expect(find.text('清单'), findsOneWidget);
+      expect(find.text('今天'), findsOneWidget);
+      expect(find.byTooltip('清单筛选'), findsNothing);
+      expect(find.byTooltip('主题颜色'), findsNothing);
+      expect(find.text('管理'), findsNothing);
+
+      // 窄屏没有侧栏，顶部漏斗负责清单筛选，chips 只保留视图。
+      await pumpTasks(const Size(390, 844));
+      expect(find.text('范围'), findsNothing);
+      expect(find.text('今天'), findsOneWidget);
+      expect(find.byTooltip('清单筛选'), findsOneWidget);
+      await tester.tap(find.byTooltip('清单筛选'));
       await tester.pumpAndSettle();
-    }
-
-    // 宽屏的侧栏已经有视图和清单筛选，主区不再出现范围筛选条。
-    await pumpTasks(const Size(1200, 900));
-    expect(find.text('范围'), findsNothing);
-    expect(find.text('清单'), findsOneWidget);
-    expect(find.text('今天'), findsOneWidget);
-    expect(find.byTooltip('清单筛选'), findsNothing);
-    expect(find.byTooltip('主题颜色'), findsNothing);
-    expect(find.text('管理'), findsNothing);
-
-    // 窄屏没有侧栏，顶部漏斗负责清单筛选，chips 只保留视图。
-    await pumpTasks(const Size(390, 844));
-    expect(find.text('范围'), findsNothing);
-    expect(find.text('今天'), findsOneWidget);
-    expect(find.byTooltip('清单筛选'), findsOneWidget);
-    await tester.tap(find.byTooltip('清单筛选'));
-    await tester.pumpAndSettle();
-    expect(find.text('全部清单'), findsOneWidget);
-    await tester.tap(find.text('工作'));
-    await tester.pumpAndSettle();
-    expect(find.text('工作'), findsWidgets);
-  });
+      expect(find.text('全部清单'), findsOneWidget);
+      await tester.tap(find.text('工作'));
+      await tester.pumpAndSettle();
+      expect(find.text('工作'), findsWidgets);
+    },
+  );
 
   testWidgets('the wide sidebar tag chips filter the task list', (
     tester,
@@ -802,12 +806,7 @@ void main() {
       dirty: false,
     );
     await store.saveTask(
-      TaskItem(
-        id: 'plain',
-        listId: 'work-1',
-        title: '普通任务',
-        updatedAt: now,
-      ),
+      TaskItem(id: 'plain', listId: 'work-1', title: '普通任务', updatedAt: now),
       dirty: false,
     );
     final app = AppState(
@@ -953,7 +952,10 @@ void main() {
     await tester.tap(find.byTooltip('取消'));
     await tester.pumpAndSettle();
     expect(inlineField, findsNothing);
-    expect(find.descendant(of: dialog, matching: find.text('# 项目')), findsOneWidget);
+    expect(
+      find.descendant(of: dialog, matching: find.text('# 项目')),
+      findsOneWidget,
+    );
 
     final importantRow = find.byKey(const ValueKey('tag-row-重要'));
     await tester.tap(
@@ -1017,9 +1019,7 @@ void main() {
     await tester.pumpAndSettle();
     final dialog = find.byType(AlertDialog);
     final row = find.byKey(const ValueKey('tag-row-重要'));
-    await tester.tap(
-      find.descendant(of: row, matching: find.byTooltip('重命名')),
-    );
+    await tester.tap(find.descendant(of: row, matching: find.byTooltip('重命名')));
     await tester.pumpAndSettle();
 
     final field = find.byKey(const Key('tag-manager-rename'));
@@ -1129,12 +1129,7 @@ void main() {
       dirty: false,
     );
     await store.saveTask(
-      TaskItem(
-        id: 'plain',
-        listId: 'work-1',
-        title: '普通任务',
-        updatedAt: now,
-      ),
+      TaskItem(id: 'plain', listId: 'work-1', title: '普通任务', updatedAt: now),
       dirty: false,
     );
     final app = AppState(
@@ -1164,7 +1159,10 @@ void main() {
       '高优先',
     );
     await tester.tap(
-      find.descendant(of: dialog, matching: find.widgetWithText(FilterChip, '高')),
+      find.descendant(
+        of: dialog,
+        matching: find.widgetWithText(FilterChip, '高'),
+      ),
     );
     await tester.pumpAndSettle();
     await tester.tap(find.text('创建'));
@@ -1239,106 +1237,104 @@ void main() {
     expect(find.text('回收站是空的'), findsOneWidget);
   });
 
-  testWidgets('the summary editor previews markdown and keeps local templates', (
-    tester,
-  ) async {
-    tester.view
-      ..devicePixelRatio = 1
-      ..physicalSize = const Size(1200, 900);
-    addTearDown(tester.view.reset);
-    final store = LocalStore.memory();
-    final now = DateTime.now().toUtc();
-    final today = DateTime.now();
-    final start = DateTime(today.year, today.month, today.day);
-    await store.saveList(
-      TaskListItem(id: 'work-1', name: '工作', updatedAt: now),
-    );
-    await store.saveTask(
-      TaskItem(
-        id: 'done',
-        listId: 'work-1',
-        title: '本周完成的任务',
-        completedAt: start.add(const Duration(hours: 9)).toUtc(),
-        updatedAt: now,
-      ),
-      dirty: false,
-    );
-    await store.saveTask(
-      TaskItem(
-        id: 'open',
-        listId: 'work-1',
-        title: '本周未完成的任务',
-        dueAt: start.add(const Duration(hours: 18)).toUtc(),
-        updatedAt: now,
-      ),
-      dirty: false,
-    );
-    final app = AppState(
-      store: store,
-      credentials: MemoryCredentialsStore(),
-      repository: TaskRepository(store),
-    );
-    addTearDown(() async {
-      app.dispose();
-      await store.dispose();
-    });
+  testWidgets(
+    'the summary editor previews markdown and keeps local templates',
+    (tester) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(1200, 900);
+      addTearDown(tester.view.reset);
+      final store = LocalStore.memory();
+      final now = DateTime.now().toUtc();
+      final today = DateTime.now();
+      final start = DateTime(today.year, today.month, today.day);
+      await store.saveList(
+        TaskListItem(id: 'work-1', name: '工作', updatedAt: now),
+      );
+      await store.saveTask(
+        TaskItem(
+          id: 'done',
+          listId: 'work-1',
+          title: '本周完成的任务',
+          completedAt: start.add(const Duration(hours: 9)).toUtc(),
+          updatedAt: now,
+        ),
+        dirty: false,
+      );
+      await store.saveTask(
+        TaskItem(
+          id: 'open',
+          listId: 'work-1',
+          title: '本周未完成的任务',
+          dueAt: start.add(const Duration(hours: 18)).toUtc(),
+          updatedAt: now,
+        ),
+        dirty: false,
+      );
+      final app = AppState(
+        store: store,
+        credentials: MemoryCredentialsStore(),
+        repository: TaskRepository(store),
+      );
+      addTearDown(() async {
+        app.dispose();
+        await store.dispose();
+      });
 
-    await tester.pumpWidget(
-      ChangeNotifierProvider<AppState>.value(
-        value: app,
-        child: const MaterialApp(home: SummaryPage()),
-      ),
-    );
-    await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        ChangeNotifierProvider<AppState>.value(
+          value: app,
+          child: const MaterialApp(home: SummaryPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    // 只读预览：没有编辑框，内容已按 Markdown 渲染。
-    expect(find.byType(TextField), findsNothing);
-    expect(find.text('本周摘要'), findsOneWidget);
-    expect(find.textContaining('本周完成的任务'), findsOneWidget);
-    expect(find.textContaining('本周未完成的任务'), findsOneWidget);
+      // 只读预览：没有编辑框，内容已按 Markdown 渲染。
+      expect(find.byType(TextField), findsNothing);
+      expect(find.text('本周摘要'), findsOneWidget);
+      expect(find.textContaining('本周完成的任务'), findsOneWidget);
+      expect(find.textContaining('本周未完成的任务'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('保存为模板'));
-    await tester.pumpAndSettle();
-    final nameField = find.descendant(
-      of: find.byType(AlertDialog),
-      matching: find.byType(TextField),
-    );
-    await tester.enterText(nameField, '我的周报');
-    await tester.tap(find.text('保存'));
-    await tester.pumpAndSettle();
-    expect(
-      store.summaryTemplatesSnapshot().single.content,
-      contains('本周摘要'),
-    );
+      await tester.tap(find.byTooltip('保存为模板'));
+      await tester.pumpAndSettle();
+      final nameField = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(nameField, '我的周报');
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(store.summaryTemplatesSnapshot().single.content, contains('本周摘要'));
 
-    // 宽屏：右侧筛选栏常驻，修改后立即重新生成。
-    expect(find.text('摘要筛选'), findsOneWidget);
-    expect(find.byTooltip('筛选与分组'), findsNothing);
-    await tester.tap(find.text('本月'));
-    await tester.pumpAndSettle();
-    expect(find.text('本月摘要'), findsOneWidget);
+      // 宽屏：右侧筛选栏常驻，修改后立即重新生成。
+      expect(find.text('摘要筛选'), findsOneWidget);
+      expect(find.byTooltip('筛选与分组'), findsNothing);
+      await tester.tap(find.text('本月'));
+      await tester.pumpAndSettle();
+      expect(find.text('本月摘要'), findsOneWidget);
 
-    // 显示内容可勾选：开启「所属清单」后预览出现清单名。
-    await tester.tap(find.widgetWithText(ChoiceChip, '所属清单'));
-    await tester.pumpAndSettle();
-    expect(find.text('工作'), findsWidgets);
+      // 显示内容可勾选：开启「所属清单」后预览出现清单名。
+      await tester.tap(find.widgetWithText(ChoiceChip, '所属清单'));
+      await tester.pumpAndSettle();
+      expect(find.text('工作'), findsWidgets);
 
-    await tester.tap(find.text('我的周报'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('套用'));
-    await tester.pumpAndSettle();
-    expect(find.text('本周摘要'), findsOneWidget);
+      await tester.tap(find.text('我的周报'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('套用'));
+      await tester.pumpAndSettle();
+      expect(find.text('本周摘要'), findsOneWidget);
 
-    // 窄屏：同一套筛选改为底部弹层。
-    tester.view.physicalSize = const Size(390, 844);
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('筛选与分组'));
-    await tester.pumpAndSettle();
-    expect(find.text('摘要筛选'), findsOneWidget);
-    expect(find.text('应用'), findsOneWidget);
-    await tester.tap(find.text('应用'));
-    await tester.pumpAndSettle();
-  });
+      // 窄屏：同一套筛选改为底部弹层。
+      tester.view.physicalSize = const Size(390, 844);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('筛选与分组'));
+      await tester.pumpAndSettle();
+      expect(find.text('摘要筛选'), findsOneWidget);
+      expect(find.text('应用'), findsOneWidget);
+      await tester.tap(find.text('应用'));
+      await tester.pumpAndSettle();
+    },
+  );
 
   testWidgets('the mobile filter chips keep a compact highlight', (
     tester,

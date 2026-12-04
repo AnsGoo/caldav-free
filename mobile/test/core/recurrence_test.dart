@@ -14,7 +14,12 @@ void main() {
           at(2026, 10, 28),
           at(2026, 10, 31),
         ),
-        [at(2026, 10, 28), at(2026, 10, 29), at(2026, 10, 30), at(2026, 10, 31)],
+        [
+          at(2026, 10, 28),
+          at(2026, 10, 29),
+          at(2026, 10, 30),
+          at(2026, 10, 31),
+        ],
       );
     });
 
@@ -179,12 +184,18 @@ void main() {
       expect(recurrenceLabel('FREQ=WEEKLY'), '每周');
       expect(recurrenceLabel('FREQ=MONTHLY'), '每月');
       expect(recurrenceLabel('FREQ=YEARLY'), '每年');
-      expect(recurrenceLabel('FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR'), '每周 周一、周二、周三、周四、周五');
+      expect(
+        recurrenceLabel('FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR'),
+        '每周 周一、周二、周三、周四、周五',
+      );
     });
 
     test('keeps the interval and falls back to the raw rule', () {
       expect(recurrenceLabel('FREQ=DAILY;INTERVAL=2'), '每 2 天');
-      expect(recurrenceLabel('FREQ=MONTHLY;BYMONTHDAY=15'), 'FREQ=MONTHLY;BYMONTHDAY=15');
+      expect(
+        recurrenceLabel('FREQ=MONTHLY;BYMONTHDAY=15'),
+        'FREQ=MONTHLY;BYMONTHDAY=15',
+      );
     });
   });
 }

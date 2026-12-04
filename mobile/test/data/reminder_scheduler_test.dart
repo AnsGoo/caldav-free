@@ -161,35 +161,35 @@ void main() {
     expect(gateway.badges.last, 1);
   });
 
-  test('snooze schedules a one-off reminder and keeps it across rebuilds', () async {
-    final now = DateTime.now();
-    await store.saveTask(
-      task(due: now.add(const Duration(days: 2))),
-      dirty: false,
-    );
+  test(
+    'snooze schedules a one-off reminder and keeps it across rebuilds',
+    () async {
+      final now = DateTime.now();
+      await store.saveTask(
+        task(due: now.add(const Duration(days: 2))),
+        dirty: false,
+      );
 
-    await scheduler.start();
-    gateway.scheduled.clear();
+      await scheduler.start();
+      gateway.scheduled.clear();
 
-    final ok = await scheduler.snooze('task:t1', minutes: 10);
-    expect(ok, true);
-    expect(gateway.scheduled, hasLength(1));
-    final snoozed = gateway.scheduled.single;
-    expect(snoozed.payload, 'task:t1');
-    expect(snoozed.body, '任务 t1');
-    expect(
-      snoozed.at.difference(now).inMinutes,
-      inInclusiveRange(9, 11),
-    );
+      final ok = await scheduler.snooze('task:t1', minutes: 10);
+      expect(ok, true);
+      expect(gateway.scheduled, hasLength(1));
+      final snoozed = gateway.scheduled.single;
+      expect(snoozed.payload, 'task:t1');
+      expect(snoozed.body, '任务 t1');
+      expect(snoozed.at.difference(now).inMinutes, inInclusiveRange(9, 11));
 
-    // 重建计划时必须把稍后提醒一起排上，否则会被 cancelPending 清掉。
-    gateway.scheduled.clear();
-    await scheduler.reschedule();
-    expect(
-      gateway.scheduled.where((item) => item.payload == 'task:t1'),
-      hasLength(1),
-    );
-  });
+      // 重建计划时必须把稍后提醒一起排上，否则会被 cancelPending 清掉。
+      gateway.scheduled.clear();
+      await scheduler.reschedule();
+      expect(
+        gateway.scheduled.where((item) => item.payload == 'task:t1'),
+        hasLength(1),
+      );
+    },
+  );
 
   test('snooze ignores payloads that no longer resolve', () async {
     await scheduler.start();
@@ -208,50 +208,45 @@ void main() {
           value.millisecondsSinceEpoch ~/ 1000 * 1000,
         );
 
-    String slotFor(String payload, int offset, DateTime at) =>
-        reminderSlotKey(
-          ReminderPlanItem(
-            id: reminderNotificationId('$payload:$offset'),
-            payload: payload,
-            title: '',
-            body: '',
-            at: at,
-          ),
+    String slotFor(String payload, int offset, DateTime at) => reminderSlotKey(
+      ReminderPlanItem(
+        id: reminderNotificationId('$payload:$offset'),
+        payload: payload,
+        title: '',
+        body: '',
+        at: at,
+      ),
+    );
+
+    test(
+      'skips reminders the OS had already queued before the app quit',
+      () async {
+        final now = DateTime.now();
+        final due = truncatedToSecond(now.subtract(const Duration(minutes: 2)));
+        await store.saveTask(
+          task(due: due, reminders: const [0]),
+          dirty: false,
+        );
+        await store.putMeta(
+          'reminder.heartbeat',
+          now.subtract(const Duration(minutes: 10)).toUtc().toIso8601String(),
+        );
+        // 退出前这条已经排进系统队列，到点由系统投递，不能再补一次。
+        await store.putMeta(
+          'reminder.scheduled_slots',
+          slotFor('task:t1', 0, due),
         );
 
-    test('skips reminders the OS had already queued before the app quit', () async {
-      final now = DateTime.now();
-      final due = truncatedToSecond(
-        now.subtract(const Duration(minutes: 2)),
-      );
-      await store.saveTask(
-        task(due: due, reminders: const [0]),
-        dirty: false,
-      );
-      await store.putMeta(
-        'reminder.heartbeat',
-        now.subtract(const Duration(minutes: 10)).toUtc().toIso8601String(),
-      );
-      // 退出前这条已经排进系统队列，到点由系统投递，不能再补一次。
-      await store.putMeta(
-        'reminder.scheduled_slots',
-        slotFor('task:t1', 0, due),
-      );
+        await scheduler.start();
 
-      await scheduler.start();
-
-      expect(gateway.shownTitles, isNot(contains('错过的提醒')));
-    });
+        expect(gateway.shownTitles, isNot(contains('错过的提醒')));
+      },
+    );
 
     test('still reports reminders that were never queued', () async {
       final now = DateTime.now();
-      final due = truncatedToSecond(
-        now.subtract(const Duration(minutes: 2)),
-      );
-      await store.saveTask(
-        task(due: due, reminders: const [0]),
-        dirty: false,
-      );
+      final due = truncatedToSecond(now.subtract(const Duration(minutes: 2)));
+      await store.saveTask(task(due: due, reminders: const [0]), dirty: false);
       await store.putMeta(
         'reminder.heartbeat',
         now.subtract(const Duration(minutes: 10)).toUtc().toIso8601String(),
@@ -264,13 +259,8 @@ void main() {
 
     test('a slot with a different time does not mask the reminder', () async {
       final now = DateTime.now();
-      final due = truncatedToSecond(
-        now.subtract(const Duration(minutes: 2)),
-      );
-      await store.saveTask(
-        task(due: due, reminders: const [0]),
-        dirty: false,
-      );
+      final due = truncatedToSecond(now.subtract(const Duration(minutes: 2)));
+      await store.saveTask(task(due: due, reminders: const [0]), dirty: false);
       await store.putMeta(
         'reminder.heartbeat',
         now.subtract(const Duration(minutes: 10)).toUtc().toIso8601String(),

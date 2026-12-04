@@ -154,121 +154,132 @@ void main() {
     api.close();
   });
 
-  test('writes stay local, pending overlay is idempotent, temps never sync', () async {
-    final calls = <String>[];
-    final client = MockClient((request) async {
-      calls.add('${request.method} ${request.url.path}');
-      if (request.method == 'GET') {
+  test(
+    'writes stay local, pending overlay is idempotent, temps never sync',
+    () async {
+      final calls = <String>[];
+      final client = MockClient((request) async {
+        calls.add('${request.method} ${request.url.path}');
+        if (request.method == 'GET') {
+          return http.Response(
+            jsonEncode({
+              'countdowns': [
+                {
+                  'id': 1,
+                  'name': '旅行',
+                  'type': 'countdown',
+                  'date': 20261231,
+                  'repeat': 'none',
+                  'pinned': false,
+                  'status': 0,
+                  'color': '#FF8A65',
+                  'icon': '✈️',
+                  'remark': '',
+                  'days': 67,
+                  'state': 'future',
+                  'occurrenceDate': 20261231,
+                },
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        throw http.ClientException('unreachable');
+      });
+      final queue = CountdownWriteQueue.inMemory();
+      final api = CountdownApi(
+        baseUrl: 'http://example.test',
+        username: 'demo',
+        password: 'secret',
+        client: client,
+        writeQueue: queue,
+      );
+      final store = CountdownStore.inMemory(queue: queue);
+
+      final created = await store.create(_draft());
+      await store.replaceMirror(await api.fetch());
+      final items = store.items;
+      expect(items.map((item) => item.name), containsAll(['旅行', '新年']));
+      expect(
+        items.firstWhere((item) => item.id == created.id).days,
+        isNonNegative,
+      );
+      // Reading repeatedly (background retries) must stay idempotent.
+      expect(store.items.length, items.length);
+      expect(store.items.where((item) => item.id < 0).length, 1);
+      // Nothing has been pushed yet: only the background sync pass replays.
+      expect((await queue.items()).length, 1);
+
+      await store.delete(created.id);
+      expect(queue.isEmpty, isTrue);
+      final afterDelete = store.items;
+      expect(afterDelete.map((item) => item.id), isNot(contains(created.id)));
+      expect(calls.where((call) => call.startsWith('DELETE')), isEmpty);
+      await api.flush();
+      api.close();
+    },
+  );
+
+  test(
+    'a timed-out create that reached the server is never re-POSTed',
+    () async {
+      final calls = <String>[];
+      Map<String, dynamic> serverRow() => {
+        'id': 7,
+        'name': '新年',
+        'type': 'festival',
+        'date': 20270101,
+        'repeat': 'yearly',
+        'pinned': false,
+        'status': 0,
+        'color': '#66BB6A',
+        'icon': '⏳',
+        'remark': '一起跨年',
+        'days': 68,
+        'state': 'future',
+        'occurrenceDate': 20270101,
+      };
+      final client = MockClient((request) async {
+        calls.add('${request.method} ${request.url.path}');
+        if (request.method == 'POST') {
+          // The server committed but the response never arrived.
+          throw TimeoutException('slow');
+        }
         return http.Response(
           jsonEncode({
-            'countdowns': [
-              {
-                'id': 1,
-                'name': '旅行',
-                'type': 'countdown',
-                'date': 20261231,
-                'repeat': 'none',
-                'pinned': false,
-                'status': 0,
-                'color': '#FF8A65',
-                'icon': '✈️',
-                'remark': '',
-                'days': 67,
-                'state': 'future',
-                'occurrenceDate': 20261231,
-              },
-            ],
+            'countdowns': request.url.path.endsWith('countdowns')
+                ? [serverRow()]
+                : [],
           }),
           200,
           headers: {'content-type': 'application/json; charset=utf-8'},
         );
-      }
-      throw http.ClientException('unreachable');
-    });
-    final queue = CountdownWriteQueue.inMemory();
-    final api = CountdownApi(
-      baseUrl: 'http://example.test',
-      username: 'demo',
-      password: 'secret',
-      client: client,
-      writeQueue: queue,
-    );
-    final store = CountdownStore.inMemory(queue: queue);
-
-    final created = await store.create(_draft());
-    await store.replaceMirror(await api.fetch());
-    final items = store.items;
-    expect(items.map((item) => item.name), containsAll(['旅行', '新年']));
-    expect(items.firstWhere((item) => item.id == created.id).days, isNonNegative);
-    // Reading repeatedly (background retries) must stay idempotent.
-    expect(store.items.length, items.length);
-    expect(store.items.where((item) => item.id < 0).length, 1);
-    // Nothing has been pushed yet: only the background sync pass replays.
-    expect((await queue.items()).length, 1);
-
-    await store.delete(created.id);
-    expect(queue.isEmpty, isTrue);
-    final afterDelete = store.items;
-    expect(afterDelete.map((item) => item.id), isNot(contains(created.id)));
-    expect(calls.where((call) => call.startsWith('DELETE')), isEmpty);
-    await api.flush();
-    api.close();
-  });
-
-  test('a timed-out create that reached the server is never re-POSTed', () async {
-    final calls = <String>[];
-    Map<String, dynamic> serverRow() => {
-      'id': 7,
-      'name': '新年',
-      'type': 'festival',
-      'date': 20270101,
-      'repeat': 'yearly',
-      'pinned': false,
-      'status': 0,
-      'color': '#66BB6A',
-      'icon': '⏳',
-      'remark': '一起跨年',
-      'days': 68,
-      'state': 'future',
-      'occurrenceDate': 20270101,
-    };
-    final client = MockClient((request) async {
-      calls.add('${request.method} ${request.url.path}');
-      if (request.method == 'POST') {
-        // The server committed but the response never arrived.
-        throw TimeoutException('slow');
-      }
-      return http.Response(
-        jsonEncode({
-          'countdowns': request.url.path.endsWith('countdowns') ? [serverRow()] : [],
-        }),
-        200,
-        headers: {'content-type': 'application/json; charset=utf-8'},
+      });
+      final queue = CountdownWriteQueue.inMemory();
+      final api = CountdownApi(
+        baseUrl: 'http://example.test',
+        username: 'demo',
+        password: 'secret',
+        client: client,
+        writeQueue: queue,
       );
-    });
-    final queue = CountdownWriteQueue.inMemory();
-    final api = CountdownApi(
-      baseUrl: 'http://example.test',
-      username: 'demo',
-      password: 'secret',
-      client: client,
-      writeQueue: queue,
-    );
-    final store = CountdownStore.inMemory(queue: queue);
+      final store = CountdownStore.inMemory(queue: queue);
 
-    await store.create(_draft());
-    await api.flush();
-    expect(queue.isEmpty, isTrue);
-    await store.replaceMirror(await api.fetch());
-    final items = store.items;
-    expect(items.single.id, 7);
-    expect(
-      calls.where((call) => call.startsWith('POST')),
-      hasLength(1),
-      reason: 'timed-out create must not replay into a duplicate',
-    );
-    api.close();
-  });
+      await store.create(_draft());
+      await api.flush();
+      expect(queue.isEmpty, isTrue);
+      await store.replaceMirror(await api.fetch());
+      final items = store.items;
+      expect(items.single.id, 7);
+      expect(
+        calls.where((call) => call.startsWith('POST')),
+        hasLength(1),
+        reason: 'timed-out create must not replay into a duplicate',
+      );
+      api.close();
+    },
+  );
 
   test('server rejections drop the op instead of retrying forever', () async {
     final queue = CountdownWriteQueue.inMemory();

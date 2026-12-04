@@ -76,6 +76,20 @@ abstract class DesktopWindowAdapter {
     required Size maxSize,
   });
 
+  /// macOS only: the runner owns an `NSVisualEffectView` behind the Flutter
+  /// view, which is what makes the widget look like frosted glass. Windows has
+  /// no equivalent here, so the card paints its own opaque backing there.
+  bool get supportsNativeGlass;
+
+  /// Turns the window's frosted backdrop on (widget mode) or restores the
+  /// opaque system window (full app). [frost] is 0.05..1.0: higher means a
+  /// denser blur, so the wallpaper dissolves into light instead of details.
+  Future<void> setWidgetGlass({
+    required bool enabled,
+    required double frost,
+    required bool dark,
+  });
+
   /// Whether the native `startResizing` loop exists on this platform.
   /// window_manager implements it on Windows only; macOS has no plugin method,
   /// so the widget must not show resize handles there (calling it throws
@@ -101,22 +115,34 @@ class WindowManagerAdapter implements DesktopWindowAdapter {
   /// Dock icon on macOS and only hide the Windows taskbar button.
   bool get skipTaskbar => _host == DesktopHost.windows;
 
-  /// macOS only. The widget window must never composite the wallpaper: the
-  /// translucent card blends with an opaque backing layer drawn by Flutter
-  /// instead. window_manager 0.5.2 also leaves isOpaque = false after
-  /// setTitleBarStyle(normal), so both modes re-assert an opaque NSWindow.
+  /// macOS only. The widget window is genuinely translucent (frosted glass),
+  /// so the card can actually look transparent. window_manager 0.5.2 also
+  /// leaves isOpaque = false after setTitleBarStyle(normal), so both modes
+  /// are declared explicitly by the runner.
   static const _appearanceChannel = MethodChannel(
     'caldav_free/window_appearance',
   );
 
-  Future<void> _ensureOpaqueWindow() async {
+  @override
+  bool get supportsNativeGlass => _host == DesktopHost.macos;
+
+  @override
+  Future<void> setWidgetGlass({
+    required bool enabled,
+    required double frost,
+    required bool dark,
+  }) async {
     if (_host != DesktopHost.macos) return;
     try {
-      await _appearanceChannel.invokeMethod<void>('ensureOpaque');
+      await _appearanceChannel.invokeMethod<void>('setGlass', {
+        'enabled': enabled,
+        'frost': frost,
+        'dark': dark,
+      });
     } catch (error) {
       // An older native runner has no such channel. Window shape still works;
-      // the only loss is the title-bar opacity fix. Never let a cosmetic
-      // call block a mode switch.
+      // the only loss is the frosted backdrop. Never let a cosmetic call block
+      // a mode switch.
       debugPrint('window appearance channel failed: $error');
     }
   }
@@ -141,11 +167,9 @@ class WindowManagerAdapter implements DesktopWindowAdapter {
       await windowManager.setAsFrameless();
       await windowManager.setAlwaysOnTop(true);
       if (skipTaskbar) await windowManager.setSkipTaskbar(true);
-      // No setBackgroundColor(transparent) here: a clear NSWindow lets the
-      // wallpaper show through the rounded corners, which the widget must
-      // never do. Flutter paints an opaque backing layer over the whole
-      // window instead; the card's alpha blends with that layer only.
-      await _ensureOpaqueWindow();
+      // The frosted backdrop is applied right after this call by the
+      // controller (it owns the opacity/theme values), so the window and the
+      // Dart tree switch to glass in the same frame.
       // Resizable must stay true: on Windows the resize edges rely on the
       // WS_THICKFRAME style, which setResizable(false) strips. The explicit
       // min/max below constrain the size instead.
@@ -165,7 +189,7 @@ class WindowManagerAdapter implements DesktopWindowAdapter {
     await windowManager.setTitleBarStyle(TitleBarStyle.normal);
     // That call leaves isOpaque = false with a clear background, which makes
     // the full app's title bar washed out. Restore an opaque system window.
-    await _ensureOpaqueWindow();
+    await setWidgetGlass(enabled: false, frost: 1, dark: false);
     await windowManager.setAlwaysOnTop(false);
     if (skipTaskbar) await windowManager.setSkipTaskbar(false);
     // Leaving the widget must drop every lock a pinned card installed:
@@ -246,6 +270,16 @@ class NoopDesktopWindowAdapter implements DesktopWindowAdapter {
   }) async {}
 
   @override
+  bool get supportsNativeGlass => false;
+
+  @override
+  Future<void> setWidgetGlass({
+    required bool enabled,
+    required double frost,
+    required bool dark,
+  }) async {}
+
+  @override
   bool get supportsResize => false;
 
   @override
@@ -282,12 +316,17 @@ class DesktopWidgetController extends ChangeNotifier {
   /// [widgetOpacity] is the card's *solidness*: 1 means fully opaque, 0 means
   /// the card's own background is gone. The UI slider exposes the inverse
   /// ([widgetTransparency]) because "透明度 100%" must mean most see-through.
-  /// 0 is allowed now: the window behind the card is an opaque in-app layer,
-  /// so a fully transparent card still has a hit target and a readable
-  /// blurred backing, and the rounded outline keeps a minimum visibility.
+  /// 0 is allowed: on macOS the window itself is frosted glass, so a fully
+  /// transparent card still shows a blurred (never recognisable) desktop, and
+  /// the rounded outline keeps a minimum visibility.
   static const defaultWidgetOpacity = 0.85;
   static const minWidgetOpacity = 0.0;
   static const maxWidgetOpacity = 1.0;
+
+  /// Frost density floor. The blur is raised with transparency so the fully
+  /// transparent card never shows wallpaper detail — only soft light.
+  static const minFrost = 0.45;
+
   static const widgetSize = Size(340, 268);
   static const minWidgetSize = Size(260, 200);
   static const maxWidgetSize = Size(720, 560);
@@ -308,6 +347,17 @@ class DesktopWidgetController extends ChangeNotifier {
 
   /// What the slider shows: 0% = solid card, 100% = fully see-through card.
   double get widgetTransparency => 1.0 - widgetOpacity;
+
+  /// Frost density handed to the native backdrop: it rises with transparency
+  /// so the most see-through setting is also the least recognisable wallpaper.
+  double get widgetFrost => minFrost + (1.0 - minFrost) * widgetTransparency;
+
+  /// macOS draws a real frosted backdrop behind the window, so a transparent
+  /// card is genuinely see-through. Elsewhere the card blends with an opaque
+  /// in-app backing instead.
+  bool get supportsNativeGlass => _adapter.supportsNativeGlass;
+
+  bool _dark = false;
 
   bool get enabled => _enabled;
 
@@ -340,8 +390,29 @@ class DesktopWidgetController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> commitWidgetOpacity() =>
-      _store.putMeta(opacityKey, widgetOpacity.toStringAsFixed(3));
+  Future<void> commitWidgetOpacity() async {
+    await _store.putMeta(opacityKey, widgetOpacity.toStringAsFixed(3));
+    // Frost density follows the slider. Persisting happens once per gesture,
+    // so the native call rides along instead of firing on every drag frame.
+    await syncGlass();
+  }
+
+  /// Pushes the frosted-backdrop state to the runner. [dark] follows the app
+  /// theme (it picks the blur material), not the system appearance.
+  Future<void> syncGlass({bool? dark}) async {
+    if (!_enabled) return;
+    if (dark != null) _dark = dark;
+    try {
+      await _adapter.setWidgetGlass(
+        enabled: isWidgetMode,
+        frost: widgetFrost,
+        dark: _dark,
+      );
+    } catch (error) {
+      // Cosmetic only: never let a window call block a mode switch.
+      debugPrint('desktop widget glass failed: $error');
+    }
+  }
 
   /// One-shot setter for non-interactive callers (settings, tests).
   Future<void> setWidgetOpacity(double value) async {
@@ -355,6 +426,7 @@ class DesktopWidgetController extends ChangeNotifier {
     await _adapter.ensureInitialized();
     await _adapter.ensureReady();
     await _apply(restorePosition: true);
+    await syncGlass();
     // A pin survives restarts, so re-freeze the restored window.
     if (isWidgetMode && isPinned) await _lock();
   }
@@ -422,6 +494,10 @@ class DesktopWidgetController extends ChangeNotifier {
         );
       }
       await _apply(restorePosition: value);
+      // Glass on/off must land in the same switch as the window shape,
+      // otherwise the widget shows a transparent window over an opaque app
+      // background for a frame, or the reverse when leaving.
+      await syncGlass();
       // Re-entering a pinned widget: freeze it again at the restored shape.
       if (value && isPinned) await _lock();
     } catch (error) {

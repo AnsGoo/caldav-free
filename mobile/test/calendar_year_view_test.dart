@@ -34,22 +34,27 @@ Future<void> _pumpShell(
       updatedAt: DateTime.now().toUtc(),
     ),
   );
-  final app = AppState(
-    store: store,
-    credentials: MemoryCredentialsStore(),
-    repository: TaskRepository(store),
-  )..session = Session(
-      baseUrl: 'http://example.test',
-      username: 'demo',
-      password: 'secret',
-      deviceId: 'device-test',
-    );
+  final app =
+      AppState(
+          store: store,
+          credentials: MemoryCredentialsStore(),
+          repository: TaskRepository(store),
+        )
+        ..session = Session(
+          baseUrl: 'http://example.test',
+          username: 'demo',
+          password: 'secret',
+          deviceId: 'device-test',
+        );
   addTearDown(() async {
     app.dispose();
     await store.dispose();
   });
 
-  tester.view.physicalSize = Size(logicalSize.width * 3, logicalSize.height * 3);
+  tester.view.physicalSize = Size(
+    logicalSize.width * 3,
+    logicalSize.height * 3,
+  );
   tester.view.devicePixelRatio = 3.0;
   tester.view.padding = const FakeViewPadding(left: 59 * 3, bottom: 21 * 3);
   tester.platformDispatcher.textScaleFactorTestValue = textScale;

@@ -15,6 +15,22 @@ import 'package:provider/provider.dart';
 import 'package:window_manager/window_manager.dart';
 
 class _Adapter implements DesktopWindowAdapter {
+  _Adapter({this.glassy = true});
+
+  /// True on macOS: the runner draws a real frosted backdrop, so the Dart tree
+  /// is allowed to be transparent.
+  final bool glassy;
+
+  @override
+  bool get supportsNativeGlass => glassy;
+
+  @override
+  Future<void> setWidgetGlass({
+    required bool enabled,
+    required double frost,
+    required bool dark,
+  }) async {}
+
   @override
   Future<void> ensureInitialized() async {}
 
@@ -58,7 +74,10 @@ class _CardFixture {
   final DesktopWidgetController mode;
 }
 
-Future<_CardFixture> _pumpCard(WidgetTester tester) async {
+Future<_CardFixture> _pumpCard(
+  WidgetTester tester, {
+  bool glassy = true,
+}) async {
   final store = LocalStore.memory();
   final app = AppState(
     store: store,
@@ -70,7 +89,7 @@ Future<_CardFixture> _pumpCard(WidgetTester tester) async {
   );
   final mode = DesktopWidgetController(
     store,
-    adapter: _Adapter(),
+    adapter: _Adapter(glassy: glassy),
     enabled: true,
   )..isWidgetMode = true;
   addTearDown(() async {
@@ -462,7 +481,7 @@ void main() {
       expect(fixture.mode.widgetOpacity, closeTo(0.85, 0.001));
       expect(fixture.mode.widgetTransparency, closeTo(0.15, 0.001));
       expect(cardAlpha(tester), closeTo(0.85, 0.001));
-      expect(contentOpacity(tester), closeTo(0.91, 0.001));
+      expect(contentOpacity(tester), closeTo(0.97, 0.001));
       // The old BackdropFilter sat on top of a near-solid backing, so it only
       // darkened and flattened the card instead of adding depth.
       expect(find.byType(BackdropFilter), findsNothing);
@@ -496,13 +515,13 @@ void main() {
 
       expect(fixture.mode.widgetOpacity, 0.0);
       expect(cardAlpha(tester), 0.0);
-      // Content sinks with the card, otherwise text/icons keep their full
-      // weight and the card still reads as solid.
-      expect(contentOpacity(tester), closeTo(0.40, 0.001));
+      // With a native frosted backdrop the content only lightens slightly:
+      // text floats on blurred wallpaper and has to stay readable.
+      expect(contentOpacity(tester), closeTo(0.80, 0.001));
       expect(find.text('100%'), findsWidgets);
       // Even fully see-through, the rounded outline stays visible — but only
       // faintly, so it does not read as a solid panel.
-      expect(borderAlpha(tester), closeTo(0.14, 0.001));
+      expect(borderAlpha(tester), closeTo(0.24, 0.001));
       expect(
         await fixture.store.metaValue(DesktopWidgetController.opacityKey),
         '0.000',
@@ -547,31 +566,52 @@ void main() {
       );
     });
 
-    testWidgets('the window never shows the desktop through', (tester) async {
-      await _pumpCard(tester);
+    testWidgets('on macOS the root layer is clear so the native frost shows', (
+      tester,
+    ) async {
+      final fixture = await _pumpCard(tester);
+      expect(fixture.mode.supportsNativeGlass, isTrue);
 
       final surface = tester.widget<Material>(
         find.byKey(const ValueKey('desktop-widget-surface')),
       );
-      // The root layer is opaque, including the area outside the card's
-      // rounded corners, so no wallpaper can ever be composited.
-      expect(surface.color, isNotNull);
-      expect(surface.color!.a, 1.0);
+      // An opaque root would cover the runner's NSVisualEffectView, which is
+      // exactly why the slider used to have no visible effect.
+      expect(surface.color!.a, 0.0);
 
       final backdrop = tester.widget<DecoratedBox>(
         find.byKey(const ValueKey('desktop-widget-backdrop')),
       );
       final gradient =
           (backdrop.decoration as BoxDecoration).gradient! as LinearGradient;
-      // The backing is only there to keep text readable; if its color blocks
-      // get strong the card still looks like a solid panel at 100%
-      // transparency.
+      // On glass the color blocks are only a faint brand tint: anything
+      // stronger turns the frosted desktop back into a solid plate.
       for (final color in gradient.colors) {
-        expect(color.a, lessThanOrEqualTo(0.20));
+        expect(color.a, lessThanOrEqualTo(0.12));
       }
-      // No blur layer: it darkened the near-solid backing and made the card
-      // look less transparent, not more.
+      // No BackdropFilter: Flutter cannot sample what is behind the window, so
+      // it would only darken the card.
       expect(find.byType(BackdropFilter), findsNothing);
+    });
+
+    testWidgets('without native glass the fallback stays opaque', (
+      tester,
+    ) async {
+      final fixture = await _pumpCard(tester, glassy: false);
+      expect(fixture.mode.supportsNativeGlass, isFalse);
+
+      final surface = tester.widget<Material>(
+        find.byKey(const ValueKey('desktop-widget-surface')),
+      );
+      // Windows has no frosted backdrop in this build: a clear root there
+      // would expose the raw desktop, so the app keeps its own opaque backing.
+      expect(surface.color!.a, 1.0);
+      expect(find.byType(BackdropFilter), findsNothing);
+
+      await fixture.mode.setWidgetOpacity(0);
+      await tester.pump();
+      expect(contentOpacity(tester), closeTo(0.40, 0.001));
+      expect(borderAlpha(tester), closeTo(0.14, 0.001));
     });
 
     testWidgets('saved opacity restores, clamps and falls back', (

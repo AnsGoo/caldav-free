@@ -37,7 +37,9 @@ Future<Directory> appStorageDirectory() async {
   }
   if (isOhosPlatform) {
     // 鸿蒙沙箱里 HOME 不可靠，直接落在应用临时目录下。
-    final directory = Directory(p.join(Directory.systemTemp.path, 'caldav_free'));
+    final directory = Directory(
+      p.join(Directory.systemTemp.path, 'caldav_free'),
+    );
     await directory.create(recursive: true);
     return directory;
   }

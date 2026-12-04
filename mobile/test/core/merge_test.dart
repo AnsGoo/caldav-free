@@ -5,11 +5,7 @@ void main() {
   group('mergeTaskMaps', () {
     test('local touched fields win, other fields follow the server', () {
       final merged = mergeTaskMaps(
-        local: {
-          'title': '本地标题',
-          'notes': '本地备注',
-          'priority': 3,
-        },
+        local: {'title': '本地标题', 'notes': '本地备注', 'priority': 3},
         remote: {
           'title': '服务端标题',
           'notes': '服务端备注',
@@ -27,14 +23,8 @@ void main() {
 
     test('earliest completion wins when completion itself is untouched', () {
       final merged = mergeTaskMaps(
-        local: {
-          'completed': true,
-          'completedAt': '2026-10-25T10:00:00Z',
-        },
-        remote: {
-          'completed': true,
-          'completedAt': '2026-10-24T10:00:00Z',
-        },
+        local: {'completed': true, 'completedAt': '2026-10-25T10:00:00Z'},
+        remote: {'completed': true, 'completedAt': '2026-10-24T10:00:00Z'},
         localFields: {'title'},
       );
 
@@ -45,10 +35,7 @@ void main() {
     test('uncompleting locally is preserved', () {
       final merged = mergeTaskMaps(
         local: {'completed': false, 'completedAt': null},
-        remote: {
-          'completed': true,
-          'completedAt': '2026-10-24T10:00:00Z',
-        },
+        remote: {'completed': true, 'completedAt': '2026-10-24T10:00:00Z'},
         localFields: {'completed', 'completedAt'},
       );
 

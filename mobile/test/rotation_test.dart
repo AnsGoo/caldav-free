@@ -109,7 +109,9 @@ void main() {
 
     final rail = tester.getRect(find.byType(AppSideNav));
     final title = tester.getRect(
-      find.descendant(of: find.byType(AppBar), matching: find.byType(Text)).first,
+      find
+          .descendant(of: find.byType(AppBar), matching: find.byType(Text))
+          .first,
     );
 
     // 所有页面统一：标题紧贴图标栏 20dp，位于清单面板上方。
@@ -129,7 +131,9 @@ void main() {
 
     final rail = tester.getRect(find.byType(AppSideNav));
     final title = tester.getRect(
-      find.descendant(of: find.byType(AppBar), matching: find.byType(Text)).first,
+      find
+          .descendant(of: find.byType(AppBar), matching: find.byType(Text))
+          .first,
     );
 
     expect(rail.right, closeTo(59 + 64, 0.6));

@@ -34,7 +34,12 @@ class _Recorder {
           'columns': <String>['id', 'title', 'ratio', 'payload'],
           'types': <String>['INTEGER', 'STRING', 'DOUBLE', 'BLOB'],
           'rows': <List<Object?>>[
-            <Object?>[7, 'demo', 0.25, <String, Object?>{r'$b': base64Encode(base64Blob)}],
+            <Object?>[
+              7,
+              'demo',
+              0.25,
+              <String, Object?>{r'$b': base64Encode(base64Blob)},
+            ],
           ],
           'echoArgs': args.length,
         };
@@ -50,7 +55,10 @@ class _Recorder {
 
 class _FakeUser implements QueryExecutorUser {
   @override
-  Future<void> beforeOpen(QueryExecutor executor, OpeningDetails details) async {}
+  Future<void> beforeOpen(
+    QueryExecutor executor,
+    OpeningDetails details,
+  ) async {}
 
   @override
   int get schemaVersion => 6;
@@ -80,10 +88,7 @@ void main() {
     expect(recorder.calls.first.method, 'open');
     expect((recorder.calls.first.arguments as Map)['name'], 'caldav_free');
     expect(await db.isOpen, isTrue);
-    expect(
-      recorder.calls.where((call) => call.method == 'execute').length,
-      3,
-    );
+    expect(recorder.calls.where((call) => call.method == 'execute').length, 3);
   });
 
   test('runSelect 按列类型还原 int/double/string/blob', () async {
@@ -105,14 +110,16 @@ void main() {
     final db = OhosRdbDelegate();
     await db.open(_FakeUser());
 
-    await db.runUpdate(
-      'UPDATE tasks SET payload = ? WHERE id = ?',
-      <Object?>[Uint8List.fromList(<int>[9, 8]), 3],
-    );
+    await db.runUpdate('UPDATE tasks SET payload = ? WHERE id = ?', <Object?>[
+      Uint8List.fromList(<int>[9, 8]),
+      3,
+    ]);
 
     final call = recorder.calls.last;
     final args = (call.arguments as Map)['args'] as List;
-    expect(args.first, <String, Object?>{r'$b': base64Encode(<int>[9, 8])});
+    expect(args.first, <String, Object?>{
+      r'$b': base64Encode(<int>[9, 8]),
+    });
     expect(args.last, 3);
   });
 
@@ -120,7 +127,10 @@ void main() {
     final db = OhosRdbDelegate();
     await db.open(_FakeUser());
 
-    expect(await db.runInsert('INSERT INTO tasks (id) VALUES (?)', <Object?>[1]), 42);
+    expect(
+      await db.runInsert('INSERT INTO tasks (id) VALUES (?)', <Object?>[1]),
+      42,
+    );
     expect(await db.runUpdate('UPDATE tasks SET a = 1', <Object?>[]), 2);
   });
 

@@ -96,11 +96,9 @@ void main() {
     await queue.replaceCountdownId(-7, 4);
     final rows = await database.select(database.countdownOutbox).get();
     expect(rows.single.countdownId, 4);
-    expect(
-      (await queue.items()).single.payload,
-      {'name': '纪念日'},
-      reason: 'queue rows are rewritten in place, not re-inserted',
-    );
+    expect((await queue.items()).single.payload, {
+      'name': '纪念日',
+    }, reason: 'queue rows are rewritten in place, not re-inserted');
 
     await closeSharedAppDatabase();
     await directory.delete(recursive: true);

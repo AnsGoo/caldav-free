@@ -120,7 +120,7 @@ class _HomeShellState extends State<HomeShell> {
     final initial = username.isEmpty
         ? null
         : String.fromCharCode(username.runes.first).toUpperCase();
-    return Scaffold(
+    final shell = Scaffold(
       body: Row(
         children: [
           if (useRail)
@@ -167,6 +167,17 @@ class _HomeShellState extends State<HomeShell> {
               onDesktopWidget: enterWidgetMode,
               userInitial: initial,
             ),
+    );
+    // macOS 回到完整版后没有可靠的系统标题栏可拖（window_manager 的
+    // setAsFrameless 往返会把窗口留成非不透明 + 透明背景，标题栏既不显眼也
+    // 抓不住），所以在内容层补一个拖动面：空白处按住即可移动窗口，
+    // 列表滚动、按钮点击等子手势仍然优先。
+    if (desktopMode == null || !desktopMode.dragsFromContent) return shell;
+    return GestureDetector(
+      key: const ValueKey('window-drag-surface'),
+      behavior: HitTestBehavior.translucent,
+      onPanStart: (_) => desktopMode.startDragging(),
+      child: shell,
     );
   }
 }

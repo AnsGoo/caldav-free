@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:window_manager/window_manager.dart';
@@ -21,6 +23,12 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
   bool _adding = false;
   final TextEditingController _input = TextEditingController();
 
+  /// Native resize fires continuously while the edge is dragged. Persisting on
+  /// every event writes SQLite dozens of times per second and janks the main
+  /// thread (macOS turns that into a spinning cursor), so coalesce into one
+  /// write after the drag settles.
+  Timer? _resizePersistDebounce;
+
   static const _sections = ['任务', '习惯', '倒数', '专注'];
   static const _icons = [
     Icons.checklist_rounded,
@@ -37,6 +45,7 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
 
   @override
   void dispose() {
+    _resizePersistDebounce?.cancel();
     windowManager.removeListener(this);
     _input.dispose();
     super.dispose();
@@ -45,9 +54,13 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
   @override
   void onWindowResized() {
     // Native resize is a modal loop; the resized event is the only signal the
-    // Dart side gets. Store the clamped size for the next launch.
+    // Dart side gets. Debounce it: only persist once the drag stops.
     if (!mounted) return;
-    context.read<DesktopWidgetController>().persistResizedSize();
+    _resizePersistDebounce?.cancel();
+    _resizePersistDebounce = Timer(const Duration(milliseconds: 350), () {
+      if (!mounted) return;
+      context.read<DesktopWidgetController>().persistResizedSize();
+    });
   }
 
   @override
@@ -89,7 +102,7 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
                         ),
                         const SizedBox(width: 6),
                         Text(
-                          'caldav-free',
+                          '历记',
                           style: Theme.of(context).textTheme.labelLarge,
                         ),
                         const Spacer(),
@@ -147,7 +160,7 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
                         0 => _taskSection(app),
                         1 => _habitSection(app),
                         2 => _countdownSection(app),
-                        _ => _focusSection(app, mode),
+                        _ => _focusSection(app),
                       },
                     ),
                   ),
@@ -156,21 +169,25 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
             ),
           ),
           // Resize handles sit above the card so they capture edge drags.
-          // On Windows the native resize loop needs WS_THICKFRAME, which the
-          // adapter keeps enabled for frameless widget mode.
-          for (final edge in ResizeEdge.values) _resizeHandle(edge, mode),
-          // Visual affordance for the most-used corner.
-          Positioned(
-            right: 3,
-            bottom: 3,
-            child: IgnorePointer(
-              child: Icon(
-                Icons.west,
-                size: 11,
-                color: scheme.onSurfaceVariant.withValues(alpha: 0.5),
+          // Windows needs WS_THICKFRAME plus these handles to drive the native
+          // resize loop. macOS has no `startResizing` in window_manager, so
+          // drawing them would only throw MissingPluginException and block the
+          // card's own drag gesture — let the native NSWindow edge resize.
+          if (mode.supportsResize) ...[
+            for (final edge in ResizeEdge.values) _resizeHandle(edge, mode),
+            // Visual affordance for the most-used corner.
+            Positioned(
+              right: 3,
+              bottom: 3,
+              child: IgnorePointer(
+                child: Icon(
+                  Icons.west,
+                  size: 11,
+                  color: scheme.onSurfaceVariant.withValues(alpha: 0.5),
+                ),
               ),
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -480,7 +497,7 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
     );
   }
 
-  Widget _focusSection(AppState app, DesktopWidgetController mode) {
+  Widget _focusSection(AppState app) {
     // The countdown lives in the app-scoped timer so it keeps running while
     // switching between the widget and the full application.
     return AnimatedBuilder(
@@ -600,12 +617,6 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
                         visualDensity: VisualDensity.compact,
                         onPressed: timer.reset,
                       ),
-                    IconButton(
-                      tooltip: '打开完整专注页',
-                      icon: const Icon(Icons.open_in_full, size: 16),
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () => _openTab(app, mode, 3),
-                    ),
                   ],
                 ),
               ],
@@ -645,16 +656,6 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
     );
     _input.clear();
     if (mounted) setState(() => _adding = false);
-  }
-
-  Future<void> _openTab(
-    AppState app,
-    DesktopWidgetController mode,
-    int tab,
-  ) async {
-    app.pendingTab = tab;
-    app.refresh();
-    await mode.setWidgetMode(false);
   }
 
   static String _dueLabel(TaskItem task) {

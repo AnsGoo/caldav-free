@@ -13,6 +13,14 @@ class _FakeAdapter implements DesktopWindowAdapter {
   ResizeEdge? lastResizeEdge;
   Offset position = const Offset(200, 150);
   Size size = const Size(900, 700);
+  bool resizeSupported = true;
+  bool contentDrag = false;
+
+  @override
+  bool get supportsResize => resizeSupported;
+
+  @override
+  bool get dragsFromContent => contentDrag;
 
   @override
   Future<void> ensureInitialized() async {
@@ -68,6 +76,12 @@ class _ThrowingApplyAdapter implements DesktopWindowAdapter {
 
   @override
   Future<void> startResizing(ResizeEdge edge) async {}
+
+  @override
+  bool get supportsResize => true;
+
+  @override
+  bool get dragsFromContent => false;
 }
 
 void main() {
@@ -249,5 +263,99 @@ void main() {
     expect(controller.isWidgetMode, isFalse);
     expect(adapter.ensureCount, 0);
     expect(adapter.styles, isEmpty);
+  });
+
+  group('desktop host mapping', () {
+    test('both Windows and macOS enable the widget with a real adapter', () {
+      for (final host in [DesktopHost.windows, DesktopHost.macos]) {
+        expect(DesktopWidgetController.enabledForHost(host), isTrue);
+        expect(
+          DesktopWidgetController.adapterForHost(host),
+          isA<WindowManagerAdapter>(),
+        );
+      }
+    });
+
+    test('other hosts keep the widget hidden behind a no-op adapter', () {
+      expect(
+        DesktopWidgetController.enabledForHost(DesktopHost.other),
+        isFalse,
+      );
+      expect(
+        DesktopWidgetController.adapterForHost(DesktopHost.other),
+        isA<NoopDesktopWindowAdapter>(),
+      );
+    });
+
+    test('controller honors the injected host by default', () {
+      final store = LocalStore.memory();
+      final mac = DesktopWidgetController(store, host: DesktopHost.macos);
+      expect(mac.enabled, isTrue);
+
+      final mobile = DesktopWidgetController(store, host: DesktopHost.other);
+      expect(mobile.enabled, isFalse);
+    });
+
+    test('skipTaskbar is Windows-only so macOS keeps its Dock icon', () {
+      expect(
+        WindowManagerAdapter(host: DesktopHost.windows).skipTaskbar,
+        isTrue,
+      );
+      expect(
+        WindowManagerAdapter(host: DesktopHost.macos).skipTaskbar,
+        isFalse,
+      );
+    });
+
+    test('resize handles are Windows-only (macOS has no startResizing)', () {
+      // window_manager 0.5.x implements startResizing on Windows only; on
+      // macOS the call throws MissingPluginException. The widget must hide
+      // its handles there and let the native NSWindow edge resize instead.
+      expect(
+        WindowManagerAdapter(host: DesktopHost.windows).supportsResize,
+        isTrue,
+      );
+      expect(
+        WindowManagerAdapter(host: DesktopHost.macos).supportsResize,
+        isFalse,
+      );
+      expect(NoopDesktopWindowAdapter().supportsResize, isFalse);
+    });
+
+    test('only macOS drags the full app from its content', () {
+      // macOS can't rely on a restored native title bar after the frameless
+      // widget round-trip, so the full app supplies its own drag surface.
+      // Windows keeps its normal title bar.
+      expect(
+        WindowManagerAdapter(host: DesktopHost.macos).dragsFromContent,
+        isTrue,
+      );
+      expect(
+        WindowManagerAdapter(host: DesktopHost.windows).dragsFromContent,
+        isFalse,
+      );
+      expect(NoopDesktopWindowAdapter().dragsFromContent, isFalse);
+    });
+
+    test('macOS startResizing is a no-op instead of throwing', () async {
+      // Guard against a stale hot-reloaded tree calling in on macOS.
+      await WindowManagerAdapter(host: DesktopHost.macos)
+          .startResizing(ResizeEdge.topLeft);
+    });
+
+    test('controller exposes resize capability from its adapter', () {
+      final store = LocalStore.memory();
+      final mac = DesktopWidgetController(
+        store,
+        adapter: _FakeAdapter()..resizeSupported = false,
+      );
+      expect(mac.supportsResize, isFalse);
+
+      final win = DesktopWidgetController(
+        store,
+        adapter: _FakeAdapter()..resizeSupported = true,
+      );
+      expect(win.supportsResize, isTrue);
+    });
   });
 }

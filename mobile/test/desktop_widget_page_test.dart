@@ -35,6 +35,12 @@ class _Adapter implements DesktopWindowAdapter {
 
   @override
   Future<void> startResizing(ResizeEdge edge) async {}
+
+  @override
+  bool get supportsResize => true;
+
+  @override
+  bool get dragsFromContent => false;
 }
 
 void main() {

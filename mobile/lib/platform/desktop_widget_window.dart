@@ -6,6 +6,17 @@ import 'package:window_manager/window_manager.dart';
 
 import '../data/db/local_store.dart';
 
+/// Desktop hosts that can show the floating widget. Injecting this into the
+/// controller keeps the platform switch testable instead of depending on the
+/// machine running the tests.
+enum DesktopHost { windows, macos, other }
+
+DesktopHost detectDesktopHost() {
+  if (Platform.isWindows) return DesktopHost.windows;
+  if (Platform.isMacOS) return DesktopHost.macos;
+  return DesktopHost.other;
+}
+
 /// Watches the controller when the app provided one. Existing widget tests
 /// pump HomeShell with only AppState, so a missing controller means the
 /// desktop feature is simply unavailable.
@@ -17,7 +28,7 @@ DesktopWidgetController? watchDesktopWidgetController(BuildContext context) {
   }
 }
 
-/// The two window shapes used by the Windows desktop widget.
+/// The two window shapes used by the desktop widget on Windows and macOS.
 class DesktopWindowStyle {
   const DesktopWindowStyle({
     required this.widgetMode,
@@ -49,9 +60,40 @@ abstract class DesktopWindowAdapter {
   Future<Size> getSize();
   Future<void> startDragging();
   Future<void> startResizing(ResizeEdge edge);
+
+  /// Whether the native `startResizing` loop exists on this platform.
+  /// window_manager implements it on Windows only; macOS has no plugin method,
+  /// so the widget must not show resize handles there (calling it throws
+  /// MissingPluginException). macOS relies on the native NSWindow edge instead.
+  bool get supportsResize;
+
+  /// macOS draws a title bar but window_manager cannot restore a reliably
+  /// draggable one after the frameless widget round-trip (it leaves the window
+  /// non-opaque with a clear background), so the full app needs its own drag
+  /// surface that calls `startDragging()`. Windows keeps its native title bar.
+  bool get dragsFromContent;
 }
 
 class WindowManagerAdapter implements DesktopWindowAdapter {
+  WindowManagerAdapter({DesktopHost? host})
+    : _host = host ?? detectDesktopHost();
+
+  final DesktopHost _host;
+
+  /// Only Windows has a taskbar icon to hide. On macOS the same plugin call
+  /// maps to `NSApp.setActivationPolicy(.accessory)`, which removes the whole
+  /// app from the Dock and Cmd+Tab — users would think the app quit. Keep the
+  /// Dock icon on macOS and only hide the Windows taskbar button.
+  bool get skipTaskbar => _host == DesktopHost.windows;
+
+  @override
+  bool get supportsResize => _host == DesktopHost.windows;
+
+  /// The full app is draggable from blank content on macOS only; Windows has a
+  /// normal title bar that already does this.
+  @override
+  bool get dragsFromContent => _host == DesktopHost.macos;
+
   @override
   Future<void> ensureInitialized() => windowManager.ensureInitialized();
 
@@ -63,7 +105,7 @@ class WindowManagerAdapter implements DesktopWindowAdapter {
     if (style.widgetMode) {
       await windowManager.setAsFrameless();
       await windowManager.setAlwaysOnTop(true);
-      await windowManager.setSkipTaskbar(true);
+      if (skipTaskbar) await windowManager.setSkipTaskbar(true);
       await windowManager.setBackgroundColor(Colors.transparent);
       // Resizable must stay true: on Windows the resize edges rely on the
       // WS_THICKFRAME style, which setResizable(false) strips. The explicit
@@ -83,7 +125,7 @@ class WindowManagerAdapter implements DesktopWindowAdapter {
     }
     await windowManager.setTitleBarStyle(TitleBarStyle.normal);
     await windowManager.setAlwaysOnTop(false);
-    await windowManager.setSkipTaskbar(false);
+    if (skipTaskbar) await windowManager.setSkipTaskbar(false);
     await windowManager.setResizable(true);
     await windowManager.setMinimumSize(const Size(640, 480));
     // The plugin's native layer ignores negative maxima, so use a large but
@@ -93,8 +135,13 @@ class WindowManagerAdapter implements DesktopWindowAdapter {
   }
 
   @override
-  Future<void> startResizing(ResizeEdge edge) =>
-      windowManager.startResizing(edge);
+  Future<void> startResizing(ResizeEdge edge) async {
+    // Defense in depth: the widget hides resize handles where this is false,
+    // but a stale hot-reloaded tree could still call in. Skip the channel call
+    // instead of throwing MissingPluginException every pointer down.
+    if (!supportsResize) return;
+    await windowManager.startResizing(edge);
+  }
 
   @override
   Future<Offset> getPosition() => windowManager.getPosition();
@@ -128,6 +175,12 @@ class NoopDesktopWindowAdapter implements DesktopWindowAdapter {
 
   @override
   Future<void> startResizing(ResizeEdge edge) async {}
+
+  @override
+  bool get supportsResize => false;
+
+  @override
+  bool get dragsFromContent => false;
 }
 
 /// Owns the single-window dual-mode state: a compact transparent desktop
@@ -137,12 +190,18 @@ class DesktopWidgetController extends ChangeNotifier {
     this._store, {
     DesktopWindowAdapter? adapter,
     bool? enabled,
-  }) : _adapter =
-           adapter ??
-           (Platform.isWindows
-               ? WindowManagerAdapter()
-               : NoopDesktopWindowAdapter()),
-       _enabled = enabled ?? Platform.isWindows;
+    DesktopHost? host,
+  }) : _adapter = adapter ?? adapterForHost(host ?? detectDesktopHost()),
+       _enabled = enabled ?? enabledForHost(host ?? detectDesktopHost());
+
+  /// Both desktop shells use the same single-window dual-mode implementation.
+  /// Mobile keeps the no-op adapter so the feature stays hidden there.
+  static DesktopWindowAdapter adapterForHost(DesktopHost host) =>
+      host == DesktopHost.windows || host == DesktopHost.macos
+      ? WindowManagerAdapter(host: host)
+      : NoopDesktopWindowAdapter();
+
+  static bool enabledForHost(DesktopHost host) => host != DesktopHost.other;
 
   static const modeKey = 'desktop_widget_mode';
   static const positionKey = 'desktop_widget_position';
@@ -159,6 +218,13 @@ class DesktopWidgetController extends ChangeNotifier {
 
   bool isWidgetMode = false;
   bool get enabled => _enabled;
+
+  /// Drives whether the widget card draws its own resize handles. False on
+  /// macOS, where the native resize loop is unavailable.
+  bool get supportsResize => _adapter.supportsResize;
+
+  /// Whether the full app should wrap its content in a window-drag surface.
+  bool get dragsFromContent => _adapter.dragsFromContent;
 
   /// Reads the persisted mode only. Window shape changes are deferred to
   /// [applyWindowStateAfterFirstFrame], because window_manager's Windows

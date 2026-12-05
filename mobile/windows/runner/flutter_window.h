@@ -35,6 +35,21 @@ class FlutterWindow : public Win32Window {
   // dark right angles around a rounded card.
   void ApplyCornerRegion(double radius);
 
+  // Picks whichever rounding primitive works for the current material state.
+  // An opaque window is cut with SetWindowRgn (exact radius). A glass window
+  // must use DWMWA_WINDOW_CORNER_PREFERENCE instead: extending the frame over
+  // the client area makes DWM composite the material across the whole window
+  // rect and ignore the region entirely (measured: identical corners with and
+  // without a region, so the card came back square as soon as glass was on).
+  void SyncCornerShape();
+  void ApplyRoundedRegion(double radius);
+  // SetWindowRgn forces DWM to rebuild the window surface, which silently drops
+  // the accent material, so it is only called when a region is actually set.
+  void ClearWindowRegion();
+  // DWMWA_WINDOW_CORNER_PREFERENCE (Win11 22000+): 0 = system default,
+  // 1 = never round, 2 = round. Ignored on Windows 10.
+  void SetSystemCornerPreference(int preference);
+
   // The project to run.
   flutter::DartProject project_;
 
@@ -53,6 +68,10 @@ class FlutterWindow : public Win32Window {
   // Logical corner radius currently applied to the window; re-applied on
   // WM_SIZE because a region is expressed in window pixels.
   double corner_radius_ = 0.0;
+
+  // Whether a window region is currently installed. Clearing a region that was
+  // never set still rebuilds the DWM surface and would kill the glass.
+  bool region_applied_ = false;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

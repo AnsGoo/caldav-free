@@ -44,9 +44,17 @@ using SetWindowCompositionAttributeFn =
 
 constexpr int kAccentPolicyAttribute = 19;  // WCA_ACCENT_POLICY
 
-// Without this flag the material is only painted under the non-client area and
-// the card stays blind; with it the blur reaches the whole client area.
-constexpr int kAccentFlagDrawToClient = 2;
+// AccentFlags stay 0 on purpose. WCA_ACCENT_POLICY's documented
+// "draw to client" flag (2) makes the material paint *its own* dense system
+// tint into the client area, on top of the tint we ask for: a dark-mode build
+// ends up at roughly wallpaper * 0.21 + #202020, i.e. the flat mid-grey slab
+// that users kept reporting as "not transparent enough". With flags 0 DWM only blurs what is
+// behind the window and our GradientColor alpha is the sole tint, so the
+// wallpaper's colours survive. Measured on build 26300 over the same wallpaper:
+//   flags=0 tint=0.00 -> 163,118,93 (bare blur)
+//   flags=0 tint=0.34 -> 116, 88,74 (= 0.66 * wallpaper + 0.34 * smoke)
+//   flags=2 tint=0.34 ->  75, 49,36 (material tint stacked on top)
+constexpr int kAccentFlags = 0;
 
 // #1B1F27 smoke, ABGR packed - the same value Dart's tint formula assumes.
 constexpr int kDarkSmokeRgb = 0x271F1B;
@@ -145,9 +153,26 @@ int TintAlpha(double tint) {
   return static_cast<int>(255.0 * tint + 0.5);
 }
 
-// Official material, Windows 11 22H2+. It cannot be tinted, so the Dart slider
-// only drives the card's own surface there; that is the documented trade-off
-// (docs/Windows-glass.md section 3, the fallback option).
+// Both materials are painted into the window's *frame* area. The widget window
+// is frameless and has no frame at all, so the blur is composited nowhere and
+// the toggle looks like it does nothing (that was the "no visible change after
+// enabling glass" report). Extending the frame over the whole client area is
+// the documented requirement for DWMSBT / Mica and also makes the accent
+// policy reliable on Win11.
+bool ExtendFrameToClient(HWND window) {
+  MARGINS margins{-1, -1, -1, -1};
+  return SUCCEEDED(DwmExtendFrameIntoClientArea(window, &margins));
+}
+
+void ResetFrame(HWND window) {
+  MARGINS margins{0, 0, 0, 0};
+  DwmExtendFrameIntoClientArea(window, &margins);
+}
+
+// Official material, Windows 11 22H2+. Cannot be tinted: its density and
+// light/dark variant come from the *system* theme, so on a light-mode Windows a
+// dark card turns into a milky F2F2F2 slab that no slider value can open up
+// again. It is only used when the accent policy is rejected.
 bool ApplyModernBackdrop(HWND window) {
   int type = kBackdropTransient;
   HRESULT status = DwmSetWindowAttribute(
@@ -158,6 +183,15 @@ bool ApplyModernBackdrop(HWND window) {
 void ClearModernBackdrop(HWND window) {
   int type = kBackdropNone;
   DwmSetWindowAttribute(window, kSystemBackdropAttribute, &type, sizeof(type));
+}
+
+bool ApplyAccent(HWND window, double tint, SetWindowCompositionAttributeFn api) {
+  const int alpha = TintAlpha(tint);
+  AccentPolicy policy{kAccentEnableAcrylicBlurBehind, kAccentFlags,
+                      (alpha << 24) | kDarkSmokeRgb, 0};
+  WindowCompositionAttributeData data{kAccentPolicyAttribute, &policy,
+                                     sizeof(policy)};
+  return api(window, &data) != FALSE;
 }
 
 }  // namespace
@@ -201,42 +235,52 @@ bool Apply(HWND window, double tint, bool dark) {
   DwmSetWindowAttribute(window, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */,
                         &dark_flag, sizeof(dark_flag));
 
-  if (BuildNumber() >= kModernBackdropBuild && ApplyModernBackdrop(window)) {
-    Log("apply ok material=dwm-transient tint=ignored");
+  // Without this the material is accepted but never painted on a frameless
+  // window: nothing to composite the blur behind.
+  const bool frame = ExtendFrameToClient(window);
+
+  // Order matters. The accent policy is private but it is the only tintable
+  // primitive: the dark smoke and the per-opacity alpha of the slider both ride
+  // on it, which is what makes the wallpaper show through. DWMSBT is official
+  // yet fixed to the system theme, so it is the fallback only.
+  ClearModernBackdrop(window);
+  auto set_accent = LoadAccentApi();
+  if (set_accent != nullptr && ApplyAccent(window, tint, set_accent)) {
+    char line[192] = {0};
+    snprintf(line, sizeof(line),
+             "apply ok material=accent tint=%.2f alpha=%d frame=%s", tint,
+             TintAlpha(tint), frame ? "yes" : "no");
+    Log(line);
     return true;
   }
 
-  auto set_accent = LoadAccentApi();
-  if (set_accent == nullptr) {
-    Log("apply skipped: SetWindowCompositionAttribute unavailable");
-    return false;
+  if (BuildNumber() >= kModernBackdropBuild && ApplyModernBackdrop(window)) {
+    char line[160] = {0};
+    snprintf(line, sizeof(line),
+             "apply ok material=dwm-transient tint=ignored frame=%s",
+             frame ? "yes" : "no");
+    Log(line);
+    return true;
   }
-  const int alpha = TintAlpha(tint);
-  AccentPolicy policy{kAccentEnableAcrylicBlurBehind, kAccentFlagDrawToClient,
-                      (alpha << 24) | kDarkSmokeRgb, 0};
-  WindowCompositionAttributeData data{kAccentPolicyAttribute, &policy,
-                                     sizeof(policy)};
-  if (!set_accent(window, &data)) {
-    Log("apply failed: accent policy rejected");
-    return false;
-  }
-  char line[192] = {0};
-  snprintf(line, sizeof(line), "apply ok material=accent tint=%.2f alpha=%d",
-           tint, alpha);
-  Log(line);
-  return true;
+
+  Log("apply failed: no material accepted");
+  return false;
 }
 
 void Restore(HWND window) {
   ClearModernBackdrop(window);
+  ResetFrame(window);
+  BOOL dark_flag = FALSE;
+  DwmSetWindowAttribute(window, 20, &dark_flag, sizeof(dark_flag));
   auto set_accent = LoadAccentApi();
-  if (set_accent == nullptr) return;
+  if (set_accent == nullptr) {
+    Log("restore opaque (no accent api)");
+    return;
+  }
   AccentPolicy policy{kAccentDisabled, 0, 0, 0};
   WindowCompositionAttributeData data{kAccentPolicyAttribute, &policy,
                                      sizeof(policy)};
   set_accent(window, &data);
-  BOOL dark_flag = FALSE;
-  DwmSetWindowAttribute(window, 20, &dark_flag, sizeof(dark_flag));
   Log("restore opaque");
 }
 

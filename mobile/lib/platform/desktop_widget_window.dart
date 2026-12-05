@@ -160,8 +160,15 @@ class WindowManagerAdapter implements DesktopWindowAdapter {
   /// user's preference on top of the capability.
   bool _acrylicAvailable = false;
 
+  /// macOS ships frosted glass. Windows now defaults to acrylic as well: the
+  /// runner extends the frame into the client area, which is what made the
+  /// material actually paint (before that the toggle was a no-op on the
+  /// frameless window and looked like "nothing happens"). If the material is
+  /// refused, the adapter drops the capability and the card falls back to the
+  /// opaque panel by itself.
   @override
-  bool get glassOnByDefault => _host == DesktopHost.macos;
+  bool get glassOnByDefault =>
+      _host == DesktopHost.macos || _host == DesktopHost.windows;
 
   @override
   Future<void> probeGlass() async {
@@ -470,16 +477,25 @@ class DesktopWidgetController extends ChangeNotifier {
   static const opacityKey = 'desktop_widget_opacity';
 
   /// User preference for the native blurred backdrop. Absent means "whatever
-  /// the platform prefers" (macOS on, Windows off until it is verified).
+  /// the platform prefers" (both desktop hosts now prefer it on).
   static const glassKey = 'desktop_widget_glass';
+
+  /// The Windows material implementation version. Earlier builds applied the
+  /// acrylic successfully but painted nothing (the frame was never extended),
+  /// so a stored "off" was really an escape from a no-op. A missing or old
+  /// revision resets the preference to the platform default once.
+  static const glassRevisionKey = 'desktop_widget_glass_rev';
+  static const glassRevision = '2';
 
   /// [widgetOpacity] is the card's *solidness*: 1 means fully opaque, 0 means
   /// the card's own background is gone. The UI slider exposes the inverse
   /// ([widgetTransparency]) because "透明度 100%" must mean most see-through.
   /// 0 is allowed: on macOS the window itself is frosted glass, so a fully
   /// transparent card still shows a blurred (never recognisable) desktop, and
-  /// the rounded outline keeps a minimum visibility.
-  static const defaultWidgetOpacity = 0.85;
+  /// the rounded outline keeps a minimum visibility. The default sits well
+  /// below 1.0 now that both desktop hosts paint a real backdrop: at 0.85 the
+  /// card was effectively solid and the slider had nothing left to show.
+  static const defaultWidgetOpacity = 0.60;
   static const minWidgetOpacity = 0.0;
   static const maxWidgetOpacity = 1.0;
 
@@ -500,6 +516,14 @@ class DesktopWidgetController extends ChangeNotifier {
   /// Corner radius of the card, in logical pixels. Shared with the window
   /// region on Windows so both curves line up.
   static const widgetCornerRadius = 14.0;
+
+  /// Radius the card must use while the native glass is on. Windows rounds a
+  /// glass window through `DWMWA_WINDOW_CORNER_PREFERENCE`, whose only option
+  /// is a fixed 8 DIP arc, and DWM ignores the exact-radius window region once
+  /// the frame is extended over the client area. Drawing the card's own curve
+  /// at 8 keeps its outline and the window edge on the same arc instead of
+  /// leaving a clipped, un-outlined corner.
+  static const widgetGlassCornerRadius = 8.0;
 
   final LocalStore _store;
   final DesktopWindowAdapter _adapter;
@@ -535,9 +559,16 @@ class DesktopWidgetController extends ChangeNotifier {
   /// Mirrors [DesktopWindowAdapter.glassOnByDefault] until the user decides.
   bool _glassPreferred = false;
 
-  /// Windows tint alpha: thin glass at 100% transparency, denser smoke when the
-  /// card is solid. See docs/Windows毛玻璃方案.md §4.
-  double get widgetTintAlpha => 0.28 + 0.52 * widgetOpacity;
+  /// Windows accent tint 的 alpha —— 这是「深色烟熏」的唯一来源。
+  ///
+  /// 之前用系统材质 DWMSBT，它不能染色、浓度由系统的浅色/深色模式决定，
+  /// 于是浅色 Windows 上给一块乳白板，Dart 只能再叠 0.30 的黑去压，结果
+  /// 整卡固定在中灰、壁纸完全透不出来（实机取样背景是 RGB(105,110,108)，
+  /// 一片平色）。现在改由 accent acrylic 染色：0.34 起步，壁纸的颜色和明暗
+  /// 都能看见；越往实心方向 tint 越浓，到 100% 实心时接近不透。
+  ///
+  /// 0.34 的下限是白字的可读性底线 —— 再薄，浅色壁纸上白字就浮不住了。
+  double get widgetTintAlpha => 0.34 + 0.42 * widgetOpacity;
 
   /// Turns the native backdrop on/off and persists the choice. On macOS this
   /// toggles the frosted material; on Windows it toggles the acrylic one.
@@ -571,7 +602,12 @@ class DesktopWidgetController extends ChangeNotifier {
     isWidgetMode = (await _store.metaValue(modeKey)) == '1';
     isPinned = (await _store.metaValue(pinnedKey)) == '1';
     widgetOpacity = _readOpacity(await _store.metaValue(opacityKey));
-    final glassRaw = await _store.metaValue(glassKey);
+    // A glass preference saved by an older runner is not trustworthy: the
+    // material used to be invisible, so "off" was the only sane choice.
+    final revision = await _store.metaValue(glassRevisionKey);
+    final staleGlass = revision != glassRevision;
+    if (staleGlass) await _store.putMeta(glassRevisionKey, glassRevision);
+    final glassRaw = staleGlass ? null : await _store.metaValue(glassKey);
     _glassPreferred = glassRaw == null
         ? _adapter.glassOnByDefault
         : glassRaw == '1';

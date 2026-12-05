@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -109,11 +110,17 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
     // 时保持原来的浓度。
     final tint = glassy ? 0.45 : 1.0;
     final minBorder = glassy ? 0.24 : 0.14;
-    // 没有原生玻璃时内容下沉要克制：之前 100% 透明度掉到 0.40，浅底上就是
-    // 一片灰字，读起来像残影。保 0.72 的底，通透感交给背板色块和边框表达。
+    // 玻璃上的文字必须压在足够深的底上：浅色壁纸 + 100% 透明时白字会糊成
+    // 一片。88% 是下限，实心时回到满对比。
     final contentOpacity = glassy
-        ? 0.80 + 0.20 * mode.widgetOpacity
+        ? 0.88 + 0.12 * mode.widgetOpacity
         : 0.72 + 0.28 * mode.widgetOpacity;
+    // Windows 玻璃态只能用系统的 8 DIP 圆角（DWM 会忽略 SetWindowRgn），
+    // 卡片自己的曲线必须跟着变，否则 outline 的圆弧会被窗口裁掉。macOS 的
+    // 窗口圆角由系统自己画，卡片照旧用 14。
+    final radius = glassy && Platform.isWindows
+        ? DesktopWidgetController.widgetGlassCornerRadius
+        : _cardRadius;
 
     return Material(
       // 磨砂玻璃平台：根层必须真透明，否则 Flutter 会把原生模糊整个盖住，
@@ -123,6 +130,10 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
       color: glassy ? Colors.transparent : scheme.surfaceContainerHighest,
       child: Stack(
         children: [
+          // 这里刻意不再叠加「暗烟」黑层。深色烟熏由原生 tint 完成
+          // （DesktopWidgetController.widgetTintAlpha → accent acrylic 的可
+          // 染色 tint）：tint 在窗口层、黑层在内容层，叠起来就是双重遮挡，
+          // 100% 透明时背景被压成一片中灰，壁纸颜色一点都看不到。
           // 一层有层次的色块背板。卡片 alpha 越低，这些色块就越明显；
           // 100% 透明度时卡片底色完全消失，只剩文字浮在磨砂玻璃上。
           // 不用 BackdropFilter：Flutter 的模糊只作用于本图层内的内容，
@@ -168,12 +179,18 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
             onPanStart: (_) => mode.startDragging(),
             behavior: HitTestBehavior.opaque,
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(_cardRadius),
+              borderRadius: BorderRadius.circular(radius),
               child: Container(
                 key: const ValueKey('desktop-widget-card'),
                 decoration: BoxDecoration(
-                  color: scheme.surface.withValues(alpha: mode.widgetOpacity),
-                  borderRadius: BorderRadius.circular(_cardRadius),
+                  // 玻璃平台上卡片只承担「实心度」，深色烟熏交给原生 tint：
+                  // 两者都按满值算就是一块实心板，所以这里按 0.8 收一档。
+                  color: scheme.surface.withValues(
+                    alpha: glassy
+                        ? mode.widgetOpacity * 0.8
+                        : mode.widgetOpacity,
+                  ),
+                  borderRadius: BorderRadius.circular(radius),
                   border: Border.all(
                     // Keep the rounded outline visible even at 100%
                     // transparency, otherwise the card loses its shape — but
@@ -274,13 +291,40 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
                           padding: const EdgeInsets.fromLTRB(12, 0, 10, 0),
                           child: Row(
                             children: [
-                              Tooltip(
-                                message: '向右越通透；窗口背景始终不透明，不会露出桌面',
-                                child: Text(
-                                  '透明度',
-                                  style: theme.textTheme.labelSmall,
+                              // 没有磨砂时窗口本身不透明，滑块拖到 100% 也
+                              // 只能把卡片淡成和窗口一样的浅色板——用户会以
+                              // 为滑块坏了。这里把标签直接换成一键开启的入
+                              // 口，不再多加一行（组件最矮只有 200pt，多一行
+                              // 就会把正文挤爆）。
+                              if (!glassy && mode.canOfferGlass)
+                                Tooltip(
+                                  message: '窗口不透明：开启磨砂后滑块才会透出模糊的桌面',
+                                  child: TextButton(
+                                    onPressed: () => mode.setNativeGlass(true),
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 4,
+                                      ),
+                                      minimumSize: const Size(0, 20),
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                      textStyle: theme.textTheme.labelSmall
+                                          ?.copyWith(color: scheme.primary),
+                                    ),
+                                    child: const Text('开启磨砂'),
+                                  ),
+                                )
+                              else
+                                Tooltip(
+                                  message: glassy
+                                      ? '向右越通透：壁纸被模糊后透出来，细节仍不可辨'
+                                      : '向右卡片底色越淡；窗口本身不透明，透不出桌面',
+                                  child: Text(
+                                    '透明度',
+                                    style: theme.textTheme.labelSmall,
+                                  ),
                                 ),
-                              ),
                               Expanded(
                                 child: Slider(
                                   // 这里展示的是「透明度」而不是卡片实心度：
@@ -350,10 +394,14 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
                         child: Padding(
                           padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
                           child: switch (_section) {
-                            0 => _taskSection(app),
-                            1 => _habitSection(app),
-                            2 => _countdownSection(app),
-                            _ => _focusSection(app),
+                            // 这里必须把 _buildCard 的 context 往下传：卡片
+                            // 自己的深色主题只挂在 Builder 上，State 的
+                            // this.context 读到的还是外层（可能是浅色）主题，
+                            // 那样输入框文字会是黑字，压在深色磨砂上看不清。
+                            0 => _taskSection(context, app),
+                            1 => _habitSection(context, app),
+                            2 => _countdownSection(context, app),
+                            _ => _focusSection(context, app),
                           },
                         ),
                       ),
@@ -473,7 +521,7 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
     );
   }
 
-  Widget _taskSection(AppState app) {
+  Widget _taskSection(BuildContext context, AppState app) {
     final now = DateTime.now();
     final dayEnd = DateTime(now.year, now.month, now.day + 1);
     return StreamBuilder<List<TaskItem>>(
@@ -540,9 +588,9 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
             if (_adding)
               Row(
                 children: [
-                  Expanded(child: _quickAddField(app)),
+                  Expanded(child: _quickAddField(context, app)),
                   const SizedBox(width: 6),
-                  _quickAddConfirm(app),
+                  _quickAddConfirm(context, app),
                 ],
               )
             else
@@ -568,7 +616,7 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
   /// 16pt 内边距 + 16pt 提示文字 + 16 半径填充底，落到 340pt 宽的卡片里就是
   /// 一块 56pt 高的黑砖，比整个列表还抢眼。这里单独收一套小号样式：约 30pt
   /// 高、12.5pt 文字、9 半径，底色用半透明前景色叠在玻璃上，而不是实心色块。
-  Widget _quickAddField(AppState app) {
+  Widget _quickAddField(BuildContext context, AppState app) {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final radius = BorderRadius.circular(9);
@@ -614,7 +662,7 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
 
   /// 回车之外的第二入口。30×30 主色小方块，跟输入框同高、同圆角；默认的
   /// IconButton（主题里 minimumSize 40×40）会把这一行重新撑成一块大按钮。
-  Widget _quickAddConfirm(AppState app) {
+  Widget _quickAddConfirm(BuildContext context, AppState app) {
     final scheme = Theme.of(context).colorScheme;
     return SizedBox(
       width: 30,
@@ -635,7 +683,7 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
     );
   }
 
-  Widget _habitSection(AppState app) {
+  Widget _habitSection(BuildContext context, AppState app) {
     return ListenableBuilder(
       listenable: app.habits,
       builder: (context, _) {
@@ -702,7 +750,7 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
     );
   }
 
-  Widget _countdownSection(AppState app) {
+  Widget _countdownSection(BuildContext context, AppState app) {
     return ListenableBuilder(
       listenable: app.countdowns,
       builder: (context, _) {
@@ -750,7 +798,7 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
     );
   }
 
-  Widget _focusSection(AppState app) {
+  Widget _focusSection(BuildContext context, AppState app) {
     // The countdown lives in the app-scoped timer so it keeps running while
     // switching between the widget and the full application.
     return AnimatedBuilder(

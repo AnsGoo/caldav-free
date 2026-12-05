@@ -1,5 +1,7 @@
 #include "flutter_window.h"
 
+#include <dwmapi.h>
+
 #include <flutter/encodable_value.h>
 
 #include <optional>
@@ -108,16 +110,27 @@ void FlutterWindow::RegisterAppearanceChannel() {
         // frost is macOS-only (NSVisualEffectView alphaValue). Windows maps the
         // slider to the tint alpha instead, so it is deliberately ignored here.
 
+        // Order matters: shaping the window (SetWindowRgn, corner preference)
+        // rebuilds the DWM surface and drops the accent material, so the shape
+        // is settled first and the material is the last thing applied.
         bool applied = false;
         if (enabled && glass::IsSupported()) {
+          glass_enabled_ = true;
+          SyncCornerShape();
           applied = glass::Apply(GetHandle(), tint, dark);
+          if (!applied) {
+            // Material rejected: fall back to an opaque, region-rounded card.
+            glass_enabled_ = false;
+            SyncCornerShape();
+          }
         } else {
           // Unsupported, or Dart asked for an opaque window: drop the material
           // so the full app never inherits a half-transparent frame.
+          glass_enabled_ = false;
           glass::Restore(GetHandle());
+          SyncCornerShape();
         }
 
-        glass_enabled_ = enabled && applied;
         glass_tint_ = tint;
         glass_dark_ = dark;
         result->Success(flutter::EncodableValue(applied));
@@ -126,10 +139,58 @@ void FlutterWindow::RegisterAppearanceChannel() {
 
 void FlutterWindow::ApplyCornerRegion(double radius) {
   corner_radius_ = radius;
+  SyncCornerShape();
+}
+
+void FlutterWindow::SyncCornerShape() {
+  HWND window = GetHandle();
+  if (window == nullptr) return;
+  if (corner_radius_ <= 0.0) {
+    // Back to the full application: no region and no forced preference, so the
+    // framed window keeps whatever rounding the system gives it.
+    ClearWindowRegion();
+    SetSystemCornerPreference(0);
+    return;
+  }
+  if (glass_enabled_) {
+    // The extended frame hands the whole window rect to DWM, which ignores the
+    // region, so the official corner preference is what actually rounds a glass
+    // card (measured: 8 DIP, hence widgetGlassCornerRadius in Dart).
+    // The region is deliberately left in place: removing it with
+    // SetWindowRgn(nullptr) rebuilds the window surface and leaves the material
+    // compositing against black (card turns near-black while the API still
+    // reports success). Keeping it costs nothing -- the system's 8 DIP arc is
+    // tighter than the 14 DIP region, so it wins visually anyway.
+    SetSystemCornerPreference(2);
+    ApplyRoundedRegion(corner_radius_);
+    return;
+  }
+  // Opaque card: the region is the exact radius (14), so the system must not
+  // add its own 8 DIP arc inside it.
+  SetSystemCornerPreference(1);
+  ApplyRoundedRegion(corner_radius_);
+}
+
+void FlutterWindow::ClearWindowRegion() {
+  HWND window = GetHandle();
+  if (window == nullptr || !region_applied_) return;
+  SetWindowRgn(window, nullptr, TRUE);
+  region_applied_ = false;
+}
+
+void FlutterWindow::SetSystemCornerPreference(int preference) {
+  HWND window = GetHandle();
+  if (window == nullptr) return;
+  int value = preference;
+  DwmSetWindowAttribute(window, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */,
+                        &value, sizeof(value));
+}
+
+void FlutterWindow::ApplyRoundedRegion(double radius) {
   HWND window = GetHandle();
   if (window == nullptr) return;
   if (radius <= 0.0) {
-    SetWindowRgn(window, nullptr, TRUE);
+    ClearWindowRegion();
     return;
   }
   RECT bounds{};
@@ -144,7 +205,7 @@ void FlutterWindow::ApplyCornerRegion(double radius) {
   const int diameter =
       static_cast<int>(radius * 2.0 * static_cast<double>(dpi) / 96.0 + 0.5);
   if (diameter < 2) {
-    SetWindowRgn(window, nullptr, TRUE);
+    ClearWindowRegion();
     return;
   }
   HRGN region = CreateRoundRectRgn(0, 0, width + 1, height + 1, diameter,
@@ -154,7 +215,10 @@ void FlutterWindow::ApplyCornerRegion(double radius) {
   // afterwards would free a handle the window still uses.
   if (SetWindowRgn(window, region, TRUE) == 0) {
     DeleteObject(region);
+    region_applied_ = false;
+    return;
   }
+  region_applied_ = true;
 }
 
 void FlutterWindow::OnDestroy() {
@@ -185,17 +249,18 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       flutter_controller_->engine()->ReloadSystemFonts();
       break;
     case WM_SIZE:
+      // A region is stored in window pixels, so it has to be rebuilt whenever
+      // the window changes size or it would clip the card. Shaping first also
+      // matters for the material: rebuilding the surface drops it.
+      if (corner_radius_ > 0.0) {
+        SyncCornerShape();
+      }
       // DWM drops the accent policy after some resizes (the card is
       // resizable), which shows up as a sudden opaque panel. Re-apply from the
       // mirrored request. Deliberately not on WM_WINDOWPOSCHANGED: doing it
       // while dragging makes the window flicker.
       if (glass_enabled_) {
         glass::Apply(hwnd, glass_tint_, glass_dark_);
-      }
-      // A region is stored in window pixels, so it has to be rebuilt whenever
-      // the window changes size or it would clip the card.
-      if (corner_radius_ > 0.0) {
-        ApplyCornerRegion(corner_radius_);
       }
       break;
   }

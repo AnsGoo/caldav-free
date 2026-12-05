@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:caldav_free/app_state.dart';
 import 'package:caldav_free/core/models.dart';
 import 'package:caldav_free/data/countdowns/countdown_store.dart';
@@ -16,17 +18,22 @@ import 'package:provider/provider.dart';
 import 'package:window_manager/window_manager.dart';
 
 class _Adapter implements DesktopWindowAdapter {
-  _Adapter({this.glassy = true});
+  _Adapter({this.glassy = true, bool? preferGlass})
+    : preferGlass = preferGlass ?? glassy;
 
   /// True on macOS: the runner draws a real frosted backdrop, so the Dart tree
   /// is allowed to be transparent.
   final bool glassy;
 
+  /// The platform default for the glass toggle. Can differ from [glassy] to
+  /// model "capable, but the user turned it off".
+  final bool preferGlass;
+
   @override
   bool get supportsNativeGlass => glassy;
 
   @override
-  bool get glassOnByDefault => glassy;
+  bool get glassOnByDefault => preferGlass;
 
   @override
   Future<void> probeGlass() async {}
@@ -88,6 +95,7 @@ class _CardFixture {
 Future<_CardFixture> _pumpCard(
   WidgetTester tester, {
   bool glassy = true,
+  bool? preferGlass,
   Brightness appBrightness = Brightness.dark,
 }) async {
   final store = LocalStore.memory();
@@ -101,7 +109,7 @@ Future<_CardFixture> _pumpCard(
   );
   final mode = DesktopWidgetController(
     store,
-    adapter: _Adapter(glassy: glassy),
+    adapter: _Adapter(glassy: glassy, preferGlass: preferGlass),
     enabled: true,
   )..isWidgetMode = true;
   addTearDown(() async {
@@ -505,15 +513,25 @@ void main() {
       return opacity.opacity;
     }
 
+    /// 深色烟熏只有一处：原生 accent tint。页面里再叠一层黑就是双重遮挡，
+    /// 100% 透明会被压成一片中灰 —— 这正是「透明感不足」的现场。
+    void expectNoDartSmoke(WidgetTester tester) {
+      expect(find.byKey(const ValueKey('desktop-widget-smoke')), findsNothing);
+    }
+
     testWidgets('slider reads transparency, not card solidness', (
       tester,
     ) async {
       final fixture = await _pumpCard(tester);
 
-      expect(fixture.mode.widgetOpacity, closeTo(0.85, 0.001));
-      expect(fixture.mode.widgetTransparency, closeTo(0.15, 0.001));
-      expect(cardAlpha(tester), closeTo(0.85, 0.001));
-      expect(contentOpacity(tester), closeTo(0.97, 0.001));
+      expect(fixture.mode.widgetOpacity, closeTo(0.60, 0.001));
+      expect(fixture.mode.widgetTransparency, closeTo(0.40, 0.001));
+      // 玻璃上卡片只承担 80% 的实心度，深色烟熏由原生 tint 负责；两处都按
+      // 满值算就又是一块实心板。
+      expect(cardAlpha(tester), closeTo(0.48, 0.001));
+      expect(fixture.mode.widgetTintAlpha, closeTo(0.592, 0.001));
+      expectNoDartSmoke(tester);
+      expect(contentOpacity(tester), closeTo(0.952, 0.001));
       // The old BackdropFilter sat on top of a near-solid backing, so it only
       // darkened and flattened the card instead of adding depth.
       expect(find.byType(BackdropFilter), findsNothing);
@@ -525,7 +543,8 @@ void main() {
       // solidness value, so dragging to "100%" made the card *less* see-through
       // and looked like nothing happened.
       expect(fixture.mode.widgetTransparency, 0.0);
-      expect(cardAlpha(tester), 1.0);
+      expect(cardAlpha(tester), closeTo(0.8, 0.001));
+      expect(fixture.mode.widgetTintAlpha, closeTo(0.76, 0.001));
       expect(
         await fixture.store.metaValue(DesktopWidgetController.opacityKey),
         '1.000',
@@ -547,9 +566,10 @@ void main() {
 
       expect(fixture.mode.widgetOpacity, 0.0);
       expect(cardAlpha(tester), 0.0);
-      // With a native frosted backdrop the content only lightens slightly:
-      // text floats on blurred wallpaper and has to stay readable.
-      expect(contentOpacity(tester), closeTo(0.80, 0.001));
+      // 卡片底色消失后，暗度只剩原生那层薄烟：壁纸的颜色和明暗要能透出来，
+      // 同时白字还压得住，所以 tint 保留 0.34 的下限。
+      expect(fixture.mode.widgetTintAlpha, closeTo(0.34, 0.001));
+      expect(contentOpacity(tester), closeTo(0.88, 0.001));
       expect(find.text('100%'), findsWidgets);
       // Even fully see-through, the rounded outline stays visible — but only
       // faintly, so it does not read as a solid panel.
@@ -570,7 +590,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final slider = tester.widget<Slider>(find.byType(Slider));
-      expect(slider.value, closeTo(0.15, 0.001));
+      expect(slider.value, closeTo(0.40, 0.001));
       expect(slider.min, 0.0);
       expect(slider.max, 1.0);
       expect(slider.divisions, 20);
@@ -580,7 +600,8 @@ void main() {
       await tester.pump();
 
       expect(fixture.mode.widgetOpacity, closeTo(0.65, 0.001));
-      expect(cardAlpha(tester), closeTo(0.65, 0.001));
+      expect(cardAlpha(tester), closeTo(0.52, 0.001));
+      expect(fixture.mode.widgetTintAlpha, closeTo(0.613, 0.001));
       expect(find.text('35%'), findsWidgets);
       // A native resize already taught us that per-frame SQLite writes jank
       // macOS; dragging must stay in memory until the gesture ends.
@@ -638,6 +659,45 @@ void main() {
         ).brightness,
         Brightness.dark,
       );
+
+      // 快速添加输入框是唯一由 State 方法（而非 Builder 的 context）构建的
+      // 控件：它一旦拿错主题，输入文字就是外层浅色主题的近黑字，压在深色
+      // 磨砂玻璃上几乎看不见。
+      await tester.tap(find.text('快速添加'));
+      await tester.pumpAndSettle();
+      final field = tester.widget<TextField>(find.byType(TextField));
+      final fieldTheme = Theme.of(tester.element(find.byType(TextField)));
+      expect(fieldTheme.brightness, Brightness.dark);
+      expect(field.style!.color, fieldTheme.colorScheme.onSurface);
+      expect(
+        field.style!.color,
+        isNot(buildAppTheme(Brightness.light).colorScheme.onSurface),
+      );
+      expect(
+        field.decoration!.hintStyle!.color,
+        isNot(buildAppTheme(Brightness.light).colorScheme.onSurfaceVariant),
+      );
+    });
+
+    testWidgets('glass card matches the system 8 DIP corner on Windows', (
+      tester,
+    ) async {
+      // Windows 圆角靠 DWMWA_WINDOW_CORNER_PREFERENCE，只有 8 DIP 一档，且
+      // DWM 会忽略精确半径的窗口区域；卡片自己的 clip/描边必须跟着变，否则
+      // 拐角处那段描边会被窗口裁掉，看着像没有描边的缺口。
+      final fixture = await _pumpCard(tester, glassy: true);
+      expect(fixture.mode.supportsNativeGlass, isTrue);
+
+      final card = tester.widget<Container>(
+        find.byKey(const ValueKey('desktop-widget-card')),
+      );
+      final decoration = card.decoration! as BoxDecoration;
+      final radius = (decoration.borderRadius! as BorderRadius).topLeft.x;
+      final expected = Platform.isWindows
+          ? DesktopWidgetController.widgetGlassCornerRadius
+          : DesktopWidgetController.widgetCornerRadius;
+      expect(radius, expected);
+      if (Platform.isWindows) expect(radius, 8.0);
     });
 
     testWidgets('without native glass the fallback stays opaque', (
@@ -653,6 +713,8 @@ void main() {
       // would expose the raw desktop, so the app keeps its own opaque backing.
       expect(surface.color!.a, 1.0);
       expect(find.byType(BackdropFilter), findsNothing);
+      // 没有原生玻璃就不该有暗烟层：那层只会把浅色面板压灰。
+      expectNoDartSmoke(tester);
       // 没有原生玻璃时卡片沿用外层主题（深色应用壳），不额外切主题。
       expect(
         Theme.of(
@@ -667,6 +729,32 @@ void main() {
       // 所以下限提到 0.72（见 desktop_widget_page.dart 的 contentOpacity）。
       expect(contentOpacity(tester), closeTo(0.72, 0.001));
       expect(borderAlpha(tester), closeTo(0.14, 0.001));
+    });
+
+    testWidgets('glass off offers a one-tap way back to transparency', (
+      tester,
+    ) async {
+      // 平台有能力、但用户把磨砂关掉了：这正是「拖到 100% 却毫无变化」的
+      // 现场，透明度面板必须解释原因并给出一键开启的入口。
+      final fixture = await _pumpCard(tester, glassy: true, preferGlass: false);
+      expect(fixture.mode.canOfferGlass, isTrue);
+      expect(fixture.mode.supportsNativeGlass, isFalse);
+
+      await tester.tap(find.byTooltip('卡片透明度'));
+      await tester.pumpAndSettle();
+
+      // 标签位置换成一键开启的入口：不额外占一行，200pt 高的卡片也放得下。
+      expect(find.text('开启磨砂'), findsOneWidget);
+      expect(find.text('透明度'), findsNothing);
+      expect(fixture.mode.widgetTintAlpha, greaterThan(0.0));
+
+      await tester.tap(find.text('开启磨砂'));
+      await tester.pumpAndSettle();
+
+      expect(fixture.mode.supportsNativeGlass, isTrue);
+      expect(find.text('开启磨砂'), findsNothing);
+      expect(find.text('透明度'), findsOneWidget);
+      expectNoDartSmoke(tester);
     });
 
     testWidgets('saved opacity restores, clamps and falls back', (

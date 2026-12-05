@@ -698,7 +698,7 @@ void main() {
         await store.putMeta(DesktopWidgetController.modeKey, '1');
         final adapter = _FakeAdapter()
           ..glassSupported = true
-          ..glassDefault = false; // Windows: acrylic is opt-in
+          ..glassDefault = false; // 用户主动关掉了磨砂
         final controller = DesktopWidgetController(
           store,
           adapter: adapter,
@@ -755,13 +755,49 @@ void main() {
       });
       await controller.setNativeGlass(true);
 
-      // 100% 透明：薄玻璃，壁纸颜色明显。
+      // 100% 透明：薄玻璃，壁纸的颜色和明暗都还看得见。深色烟熏只有这一
+      // 层，所以下限不能太低，否则浅色壁纸上的白字会浮不住。
       await controller.setWidgetOpacity(0);
-      expect(adapter.glassTint, closeTo(0.28, 0.001));
+      expect(adapter.glassTint, closeTo(0.34, 0.001));
 
       // 实心卡片：浓烟，几乎不透。
       await controller.setWidgetOpacity(1);
-      expect(adapter.glassTint, closeTo(0.80, 0.001));
+      expect(adapter.glassTint, closeTo(0.76, 0.001));
+    });
+
+    test('a glass preference saved by the old runner resets once', () async {
+      final store = LocalStore.memory();
+      // 旧实现里磨砂是「点了没反应」的：用户关掉它只是为了回到能用。
+      await store.putMeta(DesktopWidgetController.glassKey, '0');
+      final adapter = _FakeAdapter()..glassDefault = true;
+      final controller = DesktopWidgetController(
+        store,
+        adapter: adapter,
+        enabled: true,
+      )..isWidgetMode = true;
+      addTearDown(() async {
+        controller.dispose();
+        await store.dispose();
+      });
+
+      await controller.initialize();
+      // 版本戳缺失 → 忽略旧的 0，回到平台默认（开）。
+      expect(controller.supportsNativeGlass, isTrue);
+      expect(
+        await store.metaValue(DesktopWidgetController.glassRevisionKey),
+        DesktopWidgetController.glassRevision,
+      );
+
+      // 之后的主动选择必须能存住，不能被迁移逻辑反复覆盖。
+      await controller.setNativeGlass(false);
+      final reloaded = DesktopWidgetController(
+        store,
+        adapter: adapter,
+        enabled: true,
+      )..isWidgetMode = true;
+      await reloaded.initialize();
+      addTearDown(reloaded.dispose);
+      expect(reloaded.supportsNativeGlass, isFalse);
     });
 
     test('a refused acrylic enable drops back to the opaque card', () async {

@@ -102,7 +102,7 @@ packaging/fnos/caldav-free/
 | 项 | 值 |
 |---|---|
 | 访问地址 | `http://NAS_IP:5232` |
-| 数据目录 | `TRIM_PKGVAR`（`/var/apps/caldav-free/var`，实际指向 `/vol{n}/@appdata/...`） |
+| 数据目录 | `TRIM_PKGVAR`（`/var/apps/com.ansgoo.caldavfree/var`，实际指向 `/vol{n}/@appdata/...`） |
 | 数据库 | `$TRIM_PKGVAR/caldav-free.db` |
 | 业务日志 | `$TRIM_PKGVAR/caldav-free.log` |
 | 生命周期日志 | `$TRIM_PKGVAR/install.log` |

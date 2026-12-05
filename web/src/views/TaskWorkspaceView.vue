@@ -224,6 +224,7 @@
       <FocusPanel v-else-if="view === 'focus'" :tasks="tasks" />
       <CountdownPanel v-else-if="view === 'countdown'" />
       <NotesPanel
+        ref="notesPanelRef"
         v-else-if="view === 'notes'"
         :notes="noteTasks"
         :lists="lists"
@@ -1351,6 +1352,7 @@ let taskStreamSource: EventSource | null = null
 const quickInputEl = ref<HTMLInputElement | null>(null)
 const sectionRenameInput = ref<HTMLInputElement | HTMLInputElement[] | null>(null)
 const searchInputEl = ref<HTMLInputElement | null>(null)
+const notesPanelRef = ref<{ focusSearch?: () => void } | null>(null)
 const editNameInput = ref<{ focus?: () => void } | null>(null)
 
 const editVisible = ref(false)
@@ -3202,6 +3204,12 @@ function handleAITasksChanged() {
 }
 
 function toggleSearch() {
+  // 笔记页有独立的「搜索笔记」输入框，工作区通用搜索栏在该视图被隐藏，
+  // 因此这里的搜索入口改为聚焦笔记页自己的搜索框。
+  if (view.value === 'notes') {
+    requestAnimationFrame(() => notesPanelRef.value?.focusSearch?.())
+    return
+  }
   if (view.value === 'stats' || view.value === 'summary' || view.value === 'ai') selectView('all')
   searchOpen.value = !searchOpen.value
   if (searchOpen.value) {

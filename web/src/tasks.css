@@ -7214,9 +7214,9 @@ button.tw-side-link {
 
 /* Habits */
 .tw-habits { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--tw-bg); overflow: hidden; }
-.tw-habits-head { flex: none; height: 76px; display: flex; align-items: center; justify-content: space-between; padding: 15px 22px; }
-.tw-habits-view-switch { display: inline-flex; align-items: center; gap: 4px; border: 0; padding: 0; color: var(--tw-text); background: transparent; font-size: 20px; font-weight: 650; outline: none; }
-.tw-habits-view-switch svg { transform: rotate(90deg); color: var(--tw-text-3); }
+.tw-habits-head { flex: none; height: 60px; display: flex; align-items: center; justify-content: space-between; padding: 0 22px; }
+.tw-habits-view-switch { display: inline-flex; align-items: center; gap: 9px; padding: 0; font-size: 19px; font-weight: 650; }
+.tw-page-title-icon { color: var(--tw-text-2); display: inline-flex; }
 .tw-habits-actions { display: flex; align-items: center; gap: 6px; }
 .tw-habit-week { flex: none; display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; padding: 6px 34px 14px; }
 .tw-habit-week-day { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 6px 7px; border: 1px solid var(--tw-border); border-radius: 10px; background: var(--tw-surface); color: var(--tw-text-3); font-size: 11px; }
@@ -7430,18 +7430,18 @@ button.tw-side-link {
 }
 
 .tw-focus-head {
-  height: 70px;
+  height: 60px;
   flex: none;
   display: flex;
   align-items: center;
-  gap: 20px;
-  padding: 0 28px;
+  gap: 12px;
+  padding: 0 22px;
   border-bottom: 1px solid var(--tw-border);
 }
 
-.tw-focus-title { min-width: 180px; display: grid; gap: 2px; }
+.tw-focus-title { display: inline-flex; align-items: center; gap: 9px; flex: none; }
+.tw-focus-title h1 { font-size: 19px; font-weight: 650; white-space: nowrap; }
 .tw-focus-kicker { color: var(--tw-text-3); font-size: 8px; font-weight: 700; letter-spacing: 0.22em; }
-.tw-focus-title h1 { font-size: 20px; font-weight: 680; letter-spacing: -0.03em; }
 
 .tw-focus-mode { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 999px; background: var(--tw-surface); }
 .tw-focus-mode button {
@@ -7634,7 +7634,6 @@ button.tw-side-link {
 
 @media (max-width: 860px) {
   .tw-focus-head { height: auto; min-height: 62px; flex-wrap: wrap; gap: 10px; padding: 12px 18px; }
-  .tw-focus-title { min-width: auto; }
   .tw-focus-title h1 { font-size: 18px; }
   .tw-focus-mode { order: 3; width: 100%; justify-content: center; }
   .tw-focus-head-actions { margin-left: auto; }
@@ -7845,25 +7844,25 @@ html[data-theme='dark'] .arco-picker-container .arco-picker-cell-today .arco-pic
 }
 
 .tw-countdown-head {
-  height: 70px;
+  height: 60px;
   flex: none;
   display: flex;
   align-items: center;
   padding: 0 28px;
 }
-.tw-countdown-title-wrap { position: relative; }
+.tw-countdown-title-wrap { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .tw-countdown-title {
-  display: inline-flex; align-items: center; gap: 7px; padding: 4px 0;
-  border: 0; background: transparent; color: var(--tw-text);
-  font-size: 22px; font-weight: 680; letter-spacing: -0.03em; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 7px; padding: 0;
+  font-size: 19px; font-weight: 650; white-space: nowrap;
 }
-.tw-countdown-title svg { color: var(--tw-text-3); }
-.tw-countdown-view-menu {
-  position: absolute; top: 100%; left: 0; z-index: 20; min-width: 120px; padding: 5px;
-  border: 1px solid var(--tw-border); border-radius: 10px; background: var(--tw-bg); box-shadow: var(--tw-shadow);
+/* 页面标题旁的状态切换（习惯 / 倒数纪念日），与专注页模式切换同一设计语言 */
+.tw-page-view-switch { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 999px; background: var(--tw-surface); flex: none; }
+.tw-page-view-switch button {
+  height: 27px; padding: 0 13px; border: 0; border-radius: 999px; background: transparent;
+  color: var(--tw-text-3); font-size: 11.5px; cursor: pointer; transition: 140ms ease;
 }
-.tw-countdown-view-menu button { width: 100%; padding: 8px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--tw-text-2); text-align: left; font-size: 11px; cursor: pointer; }
-.tw-countdown-view-menu button:hover, .tw-countdown-view-menu button.active { background: var(--tw-accent-soft); color: var(--tw-accent); }
+.tw-page-view-switch button:hover { color: var(--tw-text-2); }
+.tw-page-view-switch button.active { background: var(--tw-bg); color: var(--tw-text); box-shadow: 0 1px 4px rgba(20, 25, 35, 0.08); }
 .tw-countdown-head-actions { margin-left: auto; display: flex; align-items: center; gap: 3px; }
 
 .tw-countdown-tabs { display: flex; align-items: center; gap: 3px; padding: 0 28px 16px; flex: none; }
@@ -8154,10 +8153,7 @@ html[data-theme='dark'] .arco-picker-container .arco-picker-cell-today .arco-pic
 .tw-habit-calendar-day.blocked { opacity: .25; cursor: not-allowed; }
 .tw-habit-day.blocked:hover { border-color: var(--tw-border); background: transparent; }
 
-.tw-habits-title { position: relative; }
-.tw-habits-view-menu { position: absolute; top: calc(100% + 8px); left: 0; z-index: 20; width: 140px; padding: 5px; border: 1px solid var(--tw-border); border-radius: 9px; background: var(--tw-bg); box-shadow: var(--tw-shadow); }
-.tw-habits-view-menu button { width: 100%; height: 30px; padding: 0 9px; border: 0; border-radius: 6px; background: transparent; color: var(--tw-text-2); font-size: 11px; text-align: left; cursor: pointer; }
-.tw-habits-view-menu button:hover, .tw-habits-view-menu button.active { background: var(--tw-accent-soft); color: var(--tw-accent); }
+.tw-habits-title { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .tw-habit-batch-toggle { height: 27px; font-size: 10.5px; }
 .tw-habit-select { width: 18px; height: 18px; flex: none; display: inline-flex; align-items: center; justify-content: center; border: 1.3px solid var(--tw-text-3); border-radius: 5px; background: transparent; color: #fff; cursor: pointer; }
 .tw-habit-select.checked { border-color: var(--tw-accent); background: var(--tw-accent); }
@@ -9575,15 +9571,14 @@ html[data-theme='dark'] .arco-picker-container .arco-picker-cell-today .arco-pic
 
 .tw-notes-heading {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   min-width: 0;
 }
 
 .tw-notes-heading h1 {
-  font-size: 18px;
+  font-size: 19px;
   font-weight: 650;
-  letter-spacing: -0.01em;
   color: var(--tw-text);
   overflow: hidden;
   text-overflow: ellipsis;

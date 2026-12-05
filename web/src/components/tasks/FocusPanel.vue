@@ -2,7 +2,7 @@
   <section class="tw-focus" :class="{ 'is-running': timerState === 'running' }">
     <header class="tw-focus-head">
       <div class="tw-focus-title">
-        <span class="tw-focus-kicker">FOCUS</span>
+        <TaskIcon name="clock" :size="19" class="tw-page-title-icon" />
         <h1>番茄专注</h1>
       </div>
       <div class="tw-focus-mode" role="tablist" aria-label="专注模式">

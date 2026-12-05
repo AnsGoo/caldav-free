@@ -2,11 +2,11 @@
   <section class="tw-habits">
     <header class="tw-habits-head">
       <div class="tw-habits-title">
-        <button class="tw-habits-view-switch" @click="archiveMenuOpen = !archiveMenuOpen">
-          {{ archived ? '已归档习惯' : '习惯' }}
-          <TaskIcon name="chevron" :size="12" />
-        </button>
-        <div v-if="archiveMenuOpen" class="tw-habits-view-menu">
+        <h1 class="tw-habits-view-switch">
+          <TaskIcon name="habit" :size="19" class="tw-page-title-icon" />
+          <span>习惯</span>
+        </h1>
+        <div class="tw-page-view-switch" role="group" aria-label="习惯状态">
           <button :class="{ active: !archived }" @click="setArchived(false)">活跃习惯</button>
           <button :class="{ active: archived }" @click="setArchived(true)">已归档</button>
         </div>
@@ -502,7 +502,6 @@ const preferences = ref<HabitPreference>({ showInToday: true, showInCalendar: tr
 const archived = ref(false)
 const settingsOpen = ref(false)
 const selectedHabitId = ref(0)
-const archiveMenuOpen = ref(false)
 const archivedSelectionMode = ref(false)
 const archivedSelected = ref<Set<number>>(new Set())
 const archivedBatchBusy = ref(false)
@@ -962,7 +961,6 @@ async function stopShare() {
 
 function setArchived(value: boolean) {
   archived.value = value
-  archiveMenuOpen.value = false
   archivedSelectionMode.value = false
   archivedSelected.value = new Set()
   closeDetail()

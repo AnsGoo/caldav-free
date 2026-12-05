@@ -163,11 +163,12 @@
     <main class="tw-notes-main">
       <header class="tw-notes-toolbar">
         <div class="tw-notes-heading">
+          <TaskIcon name="note" :size="19" class="tw-page-title-icon" />
           <h1>{{ heading }}</h1>
           <small>{{ filteredNotes.length }} 篇</small>
         </div>
         <div class="tw-notes-tools">
-          <a-input v-model="query" class="tw-notes-search" size="small" placeholder="搜索笔记" allow-clear />
+          <a-input ref="searchInputEl" v-model="query" class="tw-notes-search" size="small" placeholder="搜索笔记" allow-clear />
           <button class="tw-notes-create" :disabled="creating" @click="createNote">
             <TaskIcon name="plus" :size="14" />
             新建笔记
@@ -279,6 +280,7 @@ const renamingId = ref(0)
 const renameName = ref('')
 const renameInput = ref<HTMLInputElement | null>(null)
 const query = ref('')
+const searchInputEl = ref<{ focus?: () => void } | null>(null)
 const creating = ref(false)
 const shareTarget = ref<TaskList | null>(null)
 const moveTarget = ref<TaskList | null>(null)
@@ -584,6 +586,12 @@ async function createNote() {
     creating.value = false
   }
 }
+
+// Allow the workspace search button / shortcut to focus this panel's own search box.
+function focusSearch() {
+  searchInputEl.value?.focus?.()
+}
+defineExpose({ focusSearch })
 
 // Restore folder collapse state on first render.
 try {

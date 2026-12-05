@@ -2,11 +2,11 @@
   <section class="tw-countdown">
     <header class="tw-countdown-head">
       <div class="tw-countdown-title-wrap">
-        <button class="tw-countdown-title" @click="viewMenuOpen = !viewMenuOpen">
-          <span>{{ archived ? '已归档' : '倒数纪念日' }}</span>
-          <TaskIcon name="chevron" :size="13" />
-        </button>
-        <div v-if="viewMenuOpen" class="tw-countdown-view-menu">
+        <h1 class="tw-countdown-title">
+          <TaskIcon name="countdown" :size="19" class="tw-page-title-icon" />
+          <span>倒数纪念日</span>
+        </h1>
+        <div class="tw-page-view-switch" role="group" aria-label="倒数日状态">
           <button :class="{ active: !archived }" @click="switchArchived(false)">记录中</button>
           <button :class="{ active: archived }" @click="switchArchived(true)">已归档</button>
         </div>
@@ -302,7 +302,6 @@ const items = ref<CountdownItem[]>([])
 const loading = ref(true)
 const archived = ref(false)
 const filter = ref<'all' | CountdownType>('all')
-const viewMenuOpen = ref(false)
 const draggingId = ref(0)
 const dragOverId = ref(0)
 const suppressClick = ref(false)
@@ -498,7 +497,6 @@ async function load() {
 
 function switchArchived(value: boolean) {
   archived.value = value
-  viewMenuOpen.value = false
   filter.value = 'all'
   void load()
 }

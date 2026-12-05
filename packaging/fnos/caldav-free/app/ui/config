@@ -1,6 +1,6 @@
 {
     ".url": {
-        "caldav-free.Application": {
+        "com.ansgoo.caldavfree.Application": {
             "title": "历记",
             "desc": "CalDAV 服务与后台管理",
             "icon": "images/icon_{0}.png",

@@ -3,7 +3,7 @@
 #
 # 所有路径都从 TRIM_* 环境变量解析，切勿硬编码安装位置。
 
-APP_NAME="caldav-free"
+APP_NAME="com.ansgoo.caldavfree"
 APP_USER="caldavfree"
 APP_GROUP="caldavfree"
 BINARY_NAME="caldav-free"

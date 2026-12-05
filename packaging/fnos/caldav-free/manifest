@@ -1,4 +1,4 @@
-appname=caldav-free
+appname=com.ansgoo.caldavfree
 version=2.7.1
 display_name=历记
 desc=自托管的 CalDAV 服务端：待办、日程与提醒双向同步，内置 Web 管理后台。原生安装、单端口访问，数据本地保存。
@@ -9,7 +9,7 @@ maintainer_url=https://github.com/AnsGoo/caldav-free
 distributor=AnsGoo
 distributor_url=https://github.com/AnsGoo/caldav-free
 desktop_uidir=ui
-desktop_applaunchname=caldav-free.Application
+desktop_applaunchname=com.ansgoo.caldavfree.Application
 service_port=5232
 checkport=true
 os_min_version=0.9.0

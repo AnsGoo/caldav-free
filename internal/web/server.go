@@ -669,10 +669,10 @@ func redirectWith(w http.ResponseWriter, r *http.Request, path, ok, errMsg strin
 
 func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 	if _, _, ok := s.current(r); ok {
-		http.Redirect(w, r, "/admin", http.StatusSeeOther)
+		http.Redirect(w, r, "/admin/tasks", http.StatusSeeOther)
 		return
 	}
-	s.render(w, r, http.StatusOK, "landing", pageData{Title: "caldav-free"})
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
 func (s *Server) handleLoginGet(w http.ResponseWriter, r *http.Request) {

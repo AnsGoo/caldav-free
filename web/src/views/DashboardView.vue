@@ -14,34 +14,42 @@
     <a-spin :loading="loading" class="page-spin">
       <template v-if="data">
         <section class="stat-grid">
-          <article class="stat-card">
-            <span class="stat-icon">U</span>
-            <div>
+          <article class="stat-card stat-users">
+            <span class="stat-icon"><IconUserGroup :size="21" /></span>
+            <div class="stat-body">
+              <span class="stat-label">用户</span>
               <strong>{{ data.stats.users }}</strong>
-              <span>用户</span>
+              <small>已注册账户</small>
             </div>
           </article>
-          <article class="stat-card">
-            <span class="stat-icon">C</span>
-            <div>
+          <article class="stat-card stat-calendars">
+            <span class="stat-icon"><IconCalendar :size="21" /></span>
+            <div class="stat-body">
+              <span class="stat-label">日历</span>
               <strong>{{ data.stats.calendars }}</strong>
-              <span>日历</span>
+              <small>日历集合总数</small>
             </div>
           </article>
-          <article class="stat-card">
-            <span class="stat-icon">E</span>
-            <div>
+          <article class="stat-card stat-events">
+            <span class="stat-icon"><IconCheckSquare :size="21" /></span>
+            <div class="stat-body">
+              <span class="stat-label">事件对象</span>
               <strong>{{ data.stats.objects }}</strong>
-              <span>事件对象</span>
+              <small>已同步日程</small>
             </div>
           </article>
         </section>
 
         <section class="dashboard-grid">
           <a-card :bordered="false" class="panel hero-panel">
-            <p class="eyebrow">CalDAV endpoint</p>
-            <h2>服务运行中</h2>
-            <p class="muted">
+            <div class="hero-head">
+              <div>
+                <p class="eyebrow">CalDAV endpoint</p>
+                <h2>服务运行中</h2>
+              </div>
+              <span class="live-badge"><i class="live-dot" />运行中</span>
+            </div>
+            <p class="muted hero-desc">
               管理后台由 Vue 3 + Vite+ + Arco Design 构建。CalDAV 客户端使用独立账户密码同步，与管理后台登录互不影响。
             </p>
             <div class="copy-row">
@@ -79,29 +87,41 @@
             </p>
           </a-card>
 
-          <a-card :bordered="false" class="panel">
+          <a-card :bordered="false" class="panel quick-panel">
             <p class="eyebrow">Quick actions</p>
             <h2>快速操作</h2>
             <div class="quick-grid">
               <router-link class="quick-card" to="/tasks">
-                <IconCheckSquare :size="22" />
-                <strong>任务工作台</strong>
-                <small>清单、看板、日历与自然语言添加</small>
+                <span class="quick-icon"><IconCheckSquare :size="20" /></span>
+                <span class="quick-text">
+                  <strong>任务工作台</strong>
+                  <small>清单、看板、日历与自然语言添加</small>
+                </span>
+                <span class="quick-arrow">→</span>
               </router-link>
               <router-link class="quick-card" to="/users">
-                <IconUserGroup :size="22" />
-                <strong>用户管理</strong>
-                <small>创建账号、重置密码</small>
+                <span class="quick-icon"><IconUserGroup :size="20" /></span>
+                <span class="quick-text">
+                  <strong>用户管理</strong>
+                  <small>创建账号、重置密码</small>
+                </span>
+                <span class="quick-arrow">→</span>
               </router-link>
               <router-link class="quick-card" to="/users">
-                <IconCalendar :size="22" />
-                <strong>日历集合</strong>
-                <small>时区、颜色与组件</small>
+                <span class="quick-icon"><IconCalendar :size="20" /></span>
+                <span class="quick-text">
+                  <strong>日历集合</strong>
+                  <small>时区、颜色与组件</small>
+                </span>
+                <span class="quick-arrow">→</span>
               </router-link>
               <a class="quick-card" :href="`${origin}/healthz`" target="_blank" rel="noreferrer">
-                <IconCheckCircle :size="22" />
-                <strong>健康检查</strong>
-                <small>查看服务状态</small>
+                <span class="quick-icon"><IconCheckCircle :size="20" /></span>
+                <span class="quick-text">
+                  <strong>健康检查</strong>
+                  <small>查看服务状态</small>
+                </span>
+                <span class="quick-arrow">↗</span>
               </a>
             </div>
           </a-card>

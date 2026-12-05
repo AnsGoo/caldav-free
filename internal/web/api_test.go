@@ -256,6 +256,41 @@ func TestAdminAPIAndSPA(t *testing.T) {
 	}
 }
 
+func TestRootRedirect(t *testing.T) {
+	env := newAPIEnv(t)
+
+	locationOf := func(client *http.Client, target string) (int, string) {
+		t.Helper()
+		resp, err := client.Get(env.server.URL + target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		return resp.StatusCode, resp.Header.Get("Location")
+	}
+
+	// An authenticated visit to the site root lands directly on the task workspace.
+	status, location := locationOf(env.client, "/")
+	if status != http.StatusSeeOther || location != "/admin/tasks" {
+		t.Fatalf("root (logged in) = %d %q, want 303 /admin/tasks", status, location)
+	}
+
+	// An anonymous visit is sent to the login entry point.
+	anonymous := &http.Client{CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	status, location = locationOf(anonymous, "/")
+	if status != http.StatusSeeOther || location != "/login" {
+		t.Fatalf("root (anonymous) = %d %q, want 303 /login", status, location)
+	}
+
+	// /login keeps forwarding to the SPA login route.
+	status, location = locationOf(anonymous, "/login")
+	if status != http.StatusSeeOther || location != "/admin/login" {
+		t.Fatalf("/login = %d %q, want 303 /admin/login", status, location)
+	}
+}
+
 func TestNonAdminAPILoginRejected(t *testing.T) {
 	st, err := store.Open(t.TempDir() + "/web.db")
 	if err != nil {

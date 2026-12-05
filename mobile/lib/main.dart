@@ -10,6 +10,7 @@ import 'data/habits/habit_store.dart';
 import 'data/session/credentials.dart';
 import 'data/tasks_repository.dart';
 import 'platform/desktop_widget_window.dart';
+import 'platform/menu_bar.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -29,6 +30,8 @@ Future<void> main() async {
     await app.restore();
     final desktopMode = DesktopWidgetController(store);
     await desktopMode.initialize();
+    // 菜单栏「今日待办」：窗口关掉后 app 仍在后台，这里是它的常驻入口。
+    MacMenuBar.attach(app: app, desktop: desktopMode);
     runApp(
       MultiProvider(
         providers: [

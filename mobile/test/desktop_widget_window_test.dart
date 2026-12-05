@@ -1,6 +1,6 @@
 import 'package:caldav_free/data/db/local_store.dart';
 import 'package:caldav_free/platform/desktop_widget_window.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -168,6 +168,9 @@ class _ThrowingApplyAdapter implements DesktopWindowAdapter {
 }
 
 void main() {
+  // Mocking the method channels below needs a live test binding.
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   test('restores widget mode and saved position on startup', () async {
     final store = LocalStore.memory();
     await store.putMeta(DesktopWidgetController.modeKey, '1');
@@ -967,6 +970,88 @@ void main() {
         adapter.styles.single.size,
         DesktopWidgetController.defaultAppSize,
       );
+    });
+  });
+
+  group('title bar restore when leaving the widget', () {
+    test(
+      'macOS restores through the runner, never the crashing plugin call',
+      () async {
+        final windowCalls = <String>[];
+        final appearanceCalls = <String>[];
+        final bridge =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        bridge.setMockMethodCallHandler(const MethodChannel('window_manager'), (
+          call,
+        ) async {
+          windowCalls.add(call.method);
+          return null;
+        });
+        bridge.setMockMethodCallHandler(
+          const MethodChannel('caldav_free/window_appearance'),
+          (call) async {
+            appearanceCalls.add(call.method);
+            return true;
+          },
+        );
+        addTearDown(() {
+          bridge.setMockMethodCallHandler(
+            const MethodChannel('window_manager'),
+            null,
+          );
+          bridge.setMockMethodCallHandler(
+            const MethodChannel('caldav_free/window_appearance'),
+            null,
+          );
+        });
+
+        await WindowManagerAdapter(host: DesktopHost.macos).apply(
+          const DesktopWindowStyle(widgetMode: false, size: Size(900, 700)),
+        );
+
+        // window_manager 0.5.2 的 macOS setTitleBarStyle() 会硬解包
+        // (standardWindowButton(.closeButton)?.superview)!.superview!；组件模式
+        // 藏起标题栏后这条链可能为 nil，Swift 直接 Fatal error 杀进程。
+        expect(windowCalls, isNot(contains('setTitleBarStyle')));
+        expect(appearanceCalls, contains('restoreTitleBar'));
+      },
+    );
+
+    test('Windows keeps using its real title bar through the plugin', () async {
+      final windowCalls = <String>[];
+      final appearanceCalls = <String>[];
+      final bridge =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      bridge.setMockMethodCallHandler(const MethodChannel('window_manager'), (
+        call,
+      ) async {
+        windowCalls.add(call.method);
+        return null;
+      });
+      bridge.setMockMethodCallHandler(
+        const MethodChannel('caldav_free/window_appearance'),
+        (call) async {
+          appearanceCalls.add(call.method);
+          return true;
+        },
+      );
+      addTearDown(() {
+        bridge.setMockMethodCallHandler(
+          const MethodChannel('window_manager'),
+          null,
+        );
+        bridge.setMockMethodCallHandler(
+          const MethodChannel('caldav_free/window_appearance'),
+          null,
+        );
+      });
+
+      await WindowManagerAdapter(host: DesktopHost.windows).apply(
+        const DesktopWindowStyle(widgetMode: false, size: Size(900, 700)),
+      );
+
+      expect(windowCalls, contains('setTitleBarStyle'));
+      expect(appearanceCalls, isNot(contains('restoreTitleBar')));
     });
   });
 }

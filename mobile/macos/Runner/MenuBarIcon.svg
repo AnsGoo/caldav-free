@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="16" height="16" fill="currentColor" role="img" aria-label="历记">
+  <!-- 从 AppIcon 的白色符号量出来的纯形状：透明背景、没有颜色，靠 currentColor 跟随前景色。
+       与 MenuBarPanel.swift 里 statusImage() 的矢量矩形一致（笔画 20%，16pt 下约 3.2pt）。 -->
+  <rect x="0" y="0" width="100" height="20"/>
+  <rect x="0" y="0" width="20" height="100"/>
+  <rect x="0" y="80" width="100" height="20"/>
+  <rect x="80" y="0" width="20" height="25"/>
+  <rect x="80" y="75" width="20" height="25"/>
+  <rect x="40" y="40" width="20" height="20"/>
+</svg>

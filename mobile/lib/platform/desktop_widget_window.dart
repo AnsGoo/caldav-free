@@ -255,7 +255,7 @@ class WindowManagerAdapter implements DesktopWindowAdapter {
       await _applyCornerRegion(style.cornerRadius);
       return;
     }
-    await windowManager.setTitleBarStyle(TitleBarStyle.normal);
+    await _restoreTitleBar();
     // That call leaves isOpaque = false with a clear background, which makes
     // the full app's title bar washed out. Restore an opaque system window.
     await setWidgetGlass(enabled: false, frost: 1, dark: false, tint: 1);
@@ -276,6 +276,31 @@ class WindowManagerAdapter implements DesktopWindowAdapter {
     // The region is window-space and survives a resize, so the full app must
     // clear it or it would keep the card's rounded corners.
     await _applyCornerRegion(0);
+  }
+
+  /// Restores a normal titled window when leaving the widget.
+  ///
+  /// Do NOT call `window_manager.setTitleBarStyle(TitleBarStyle.normal)` on
+  /// macOS: its implementation force-unwraps
+  /// `(standardWindowButton(.closeButton)?.superview)!.superview!`, and once the
+  /// widget hid the title bar view that chain can be nil — Swift then traps with
+  /// "Unexpectedly found nil" and kills the process (no Dart-side catch can save
+  /// it). The runner implements the same transition with optional chaining and
+  /// also puts `.titled` / `.resizable` back, so the full app can never return
+  /// as a borderless window either. Windows keeps the plugin call, its title bar
+  /// is real.
+  Future<void> _restoreTitleBar() async {
+    if (_host == DesktopHost.windows) {
+      await windowManager.setTitleBarStyle(TitleBarStyle.normal);
+      return;
+    }
+    try {
+      await _appearanceChannel.invokeMethod<bool>('restoreTitleBar');
+    } catch (error) {
+      // Cosmetic: an older runner has no such method. The content drag surface
+      // still moves the window, and nothing about the switch depends on it.
+      debugPrint('window chrome channel failed: $error');
+    }
   }
 
   /// Cuts the window into a rounded rectangle so the card's rounded corners are

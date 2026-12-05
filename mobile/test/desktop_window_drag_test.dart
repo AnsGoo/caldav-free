@@ -28,11 +28,18 @@ class _DragAdapter implements DesktopWindowAdapter {
   bool get supportsNativeGlass => false;
 
   @override
-  Future<void> setWidgetGlass({
+  bool get glassOnByDefault => false;
+
+  @override
+  Future<void> probeGlass() async {}
+
+  @override
+  Future<bool> setWidgetGlass({
     required bool enabled,
     required double frost,
     required bool dark,
-  }) async {}
+    required double tint,
+  }) async => false;
 
   @override
   Future<void> ensureInitialized() async {}

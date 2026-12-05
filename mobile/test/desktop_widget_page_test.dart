@@ -26,11 +26,18 @@ class _Adapter implements DesktopWindowAdapter {
   bool get supportsNativeGlass => glassy;
 
   @override
-  Future<void> setWidgetGlass({
+  bool get glassOnByDefault => glassy;
+
+  @override
+  Future<void> probeGlass() async {}
+
+  @override
+  Future<bool> setWidgetGlass({
     required bool enabled,
     required double frost,
     required bool dark,
-  }) async {}
+    required double tint,
+  }) async => glassy && enabled;
 
   @override
   Future<void> ensureInitialized() async {}
@@ -656,7 +663,9 @@ void main() {
 
       await fixture.mode.setWidgetOpacity(0);
       await tester.pump();
-      expect(contentOpacity(tester), closeTo(0.40, 0.001));
+      // 没有原生玻璃时内容也不许掉成残影：浅底上 0.40 的灰字读不出来，
+      // 所以下限提到 0.72（见 desktop_widget_page.dart 的 contentOpacity）。
+      expect(contentOpacity(tester), closeTo(0.72, 0.001));
       expect(borderAlpha(tester), closeTo(0.14, 0.001));
     });
 

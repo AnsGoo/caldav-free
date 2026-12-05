@@ -23,15 +23,20 @@ class _A implements DesktopWindowAdapter {
   @override
   bool get supportsNativeGlass => false;
   @override
+  bool get glassOnByDefault => false;
+  @override
+  Future<void> probeGlass() async {}
+  @override
   bool get supportsResize => false;
   @override
   bool get dragsFromContent => false;
   @override
-  Future<void> setWidgetGlass({
+  Future<bool> setWidgetGlass({
     required bool enabled,
     required double frost,
     required bool dark,
-  }) async {}
+    required double tint,
+  }) async => false;
   @override
   Future<void> ensureInitialized() async {}
   @override
@@ -57,8 +62,18 @@ class _A implements DesktopWindowAdapter {
 }
 
 Future<void> _loadFont() async {
-  final file = File('/System/Library/Fonts/Supplemental/Arial Unicode.ttf');
-  if (!file.existsSync()) return;
+  // macOS keeps the reference font next to the preview path; on Windows the
+  // system UI font is close enough to check spacing and contrast.
+  final candidates = <String>[
+    '/System/Library/Fonts/Supplemental/Arial Unicode.ttf',
+    'C:/Windows/Fonts/segoeui.ttf',
+    'C:/Windows/Fonts/msyh.ttc',
+  ];
+  final file = candidates
+      .map(File.new)
+      .where((candidate) => candidate.existsSync())
+      .firstOrNull;
+  if (file == null) return;
   final bytes = await file.readAsBytes();
   final loader = FontLoader('CardFont')
     ..addFont(Future.value(ByteData.view(bytes.buffer)));
@@ -66,7 +81,12 @@ Future<void> _loadFont() async {
 }
 
 void main() {
-  testWidgets('render card', (tester) async {
+  // Scratch harness: renders the card to a PNG for visual review. It is not a
+  // regression test (it depends on a macOS font and writes a file), so it only
+  // runs when CARD_PREVIEW=1 is set.
+  final enabled = Platform.environment['CARD_PREVIEW'] == '1';
+
+  testWidgets('render card', skip: !enabled, (tester) async {
     await _loadFont();
     tester.view.physicalSize = const Size(680, 536);
     tester.view.devicePixelRatio = 2;
@@ -99,11 +119,8 @@ void main() {
       countdowns: CountdownStore.inMemory(),
       focus: FocusStore.inMemory(),
     );
-    final mode = DesktopWidgetController(
-      store,
-      adapter: _A(),
-      enabled: true,
-    )..isWidgetMode = true;
+    final mode = DesktopWidgetController(store, adapter: _A(), enabled: true)
+      ..isWidgetMode = true;
 
     final base = buildAppTheme(Brightness.dark);
     await tester.pumpWidget(
@@ -120,7 +137,11 @@ void main() {
             ),
             home: const Scaffold(
               backgroundColor: Color(0xFF2A3550),
-              body: SizedBox(width: 340, height: 268, child: DesktopWidgetPage()),
+              body: SizedBox(
+                width: 340,
+                height: 268,
+                child: DesktopWidgetPage(),
+              ),
             ),
           ),
         ),
@@ -131,12 +152,13 @@ void main() {
     await tester.enterText(find.byType(TextField), '买咖啡豆');
     await tester.pumpAndSettle();
 
-    final boundary =
-        tester.renderObject<RenderRepaintBoundary>(find.byKey(const ValueKey('shot')));
+    final boundary = tester.renderObject<RenderRepaintBoundary>(
+      find.byKey(const ValueKey('shot')),
+    );
     final image = await boundary.toImage(pixelRatio: 2);
     final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-    await File('/tmp/widget_card.png').writeAsBytes(
-      bytes!.buffer.asUint8List(),
-    );
+    final output = Platform.environment['CARD_PREVIEW_OUT'] ??
+        '${Directory.systemTemp.path}/widget_card.png';
+    await File(output).writeAsBytes(bytes!.buffer.asUint8List());
   });
 }

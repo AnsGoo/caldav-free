@@ -45,6 +45,7 @@ class DesktopWindowStyle {
     this.position,
     this.minSize,
     this.maxSize,
+    this.cornerRadius = 0,
   });
 
   final bool widgetMode;
@@ -52,6 +53,11 @@ class DesktopWindowStyle {
   final Offset? position;
   final Size? minSize;
   final Size? maxSize;
+
+  /// Logical corner radius of the window itself, 0 for a plain rectangle. The
+  /// card is rounded by Dart, but the window is not: without this the four
+  /// corners show the raw window background as dark right angles.
+  final double cornerRadius;
 }
 
 /// Thin seam over window_manager so the controller can be unit tested without
@@ -84,21 +90,31 @@ abstract class DesktopWindowAdapter {
     required Size maxSize,
   });
 
-  /// macOS only: the runner owns an `NSVisualEffectView` behind the Flutter
-  /// view, which is what makes the widget look like frosted glass. Windows has
-  /// no equivalent here, so the card paints its own opaque backing there.
+  /// Whether this host can paint a native blurred backdrop *at all*. This is a
+  /// capability, independent of the user's preference: macOS always has
+  /// NSVisualEffectView, Windows only when the runner's acrylic probe succeeds.
   bool get supportsNativeGlass;
 
+  /// Whether the platform wants the backdrop on by default. macOS ships frosted
+  /// glass; Windows is opt-in because the acrylic material can be dropped by
+  /// DWM on some machines, and an opaque card is the safe default.
+  bool get glassOnByDefault;
+
+  /// Asks the runner whether the material is usable. Windows probes OS build,
+  /// DWM composition and the "transparency effects" switch; macOS answers from
+  /// a constant, so this is a no-op there.
+  Future<void> probeGlass();
+
   /// Turns the window's frosted backdrop on (widget mode) or restores the
-  /// opaque system window (full app). [frost] is 0.05..1.0: higher means a
-  /// denser blur, so the wallpaper dissolves into light instead of details.
-  /// [dark] is still carried over the channel, but the runner now always renders
-  /// a light glass: a dark material over a dark wallpaper is indistinguishable
-  /// from an opaque black panel. The flag stays for a future dark-glass option.
-  Future<void> setWidgetGlass({
+  /// opaque system window (full app). [frost] is 0.05..1.0 for macOS
+  /// (`alphaValue`); [tint] is 0..1 for Windows (how dense the dark smoke is
+  /// over the blurred wallpaper). Each platform ignores the other's value.
+  /// Returns whether the material is now actually visible.
+  Future<bool> setWidgetGlass({
     required bool enabled,
     required double frost,
     required bool dark,
+    required double tint,
   });
 
   /// Whether the native `startResizing` loop exists on this platform.
@@ -135,26 +151,60 @@ class WindowManagerAdapter implements DesktopWindowAdapter {
   );
 
   @override
-  bool get supportsNativeGlass => _host == DesktopHost.macos;
+  bool get supportsNativeGlass =>
+      _host == DesktopHost.macos ||
+      (_host == DesktopHost.windows && _acrylicAvailable);
+
+  /// True once the Windows runner confirmed it can paint the acrylic material.
+  /// Kept separate from [supportsNativeGlass] so the controller can express the
+  /// user's preference on top of the capability.
+  bool _acrylicAvailable = false;
 
   @override
-  Future<void> setWidgetGlass({
+  bool get glassOnByDefault => _host == DesktopHost.macos;
+
+  @override
+  Future<void> probeGlass() async {
+    if (_host != DesktopHost.windows) return;
+    try {
+      _acrylicAvailable =
+          await _appearanceChannel.invokeMethod<bool>('glassSupported') ??
+          false;
+    } catch (error) {
+      // An older runner has no such method. The card keeps its opaque backing;
+      // losing the blur must never break the widget.
+      debugPrint('window glass probe failed: $error');
+      _acrylicAvailable = false;
+    }
+  }
+
+  @override
+  Future<bool> setWidgetGlass({
     required bool enabled,
     required double frost,
     required bool dark,
+    required double tint,
   }) async {
-    if (_host != DesktopHost.macos) return;
+    if (_host != DesktopHost.macos && _host != DesktopHost.windows) {
+      return false;
+    }
     try {
-      await _appearanceChannel.invokeMethod<void>('setGlass', {
+      final applied = await _appearanceChannel.invokeMethod<bool>('setGlass', {
         'enabled': enabled,
         'frost': frost,
         'dark': dark,
+        'tint': tint,
       });
+      // Only a successful *enable* proves the material works. Disabling always
+      // returns false on Windows, and that must not clear the capability.
+      if (_host == DesktopHost.windows && enabled) {
+        _acrylicAvailable = applied ?? false;
+      }
+      return _host == DesktopHost.macos ? enabled : (applied ?? false);
     } catch (error) {
-      // An older native runner has no such channel. Window shape still works;
-      // the only loss is the frosted backdrop. Never let a cosmetic call block
-      // a mode switch.
+      // A cosmetic call must never block a mode switch.
       debugPrint('window appearance channel failed: $error');
+      return false;
     }
   }
 
@@ -195,12 +245,13 @@ class WindowManagerAdapter implements DesktopWindowAdapter {
       if (style.position != null) {
         await windowManager.setPosition(style.position!);
       }
+      await _applyCornerRegion(style.cornerRadius);
       return;
     }
     await windowManager.setTitleBarStyle(TitleBarStyle.normal);
     // That call leaves isOpaque = false with a clear background, which makes
     // the full app's title bar washed out. Restore an opaque system window.
-    await setWidgetGlass(enabled: false, frost: 1, dark: false);
+    await setWidgetGlass(enabled: false, frost: 1, dark: false, tint: 1);
     await windowManager.setAlwaysOnTop(false);
     if (skipTaskbar) await windowManager.setSkipTaskbar(false);
     // Leaving the widget must drop every lock a pinned card installed:
@@ -214,6 +265,25 @@ class WindowManagerAdapter implements DesktopWindowAdapter {
     // explicit position is what puts the full app back inside the screen.
     if (style.position != null) {
       await windowManager.setPosition(style.position!);
+    }
+    // The region is window-space and survives a resize, so the full app must
+    // clear it or it would keep the card's rounded corners.
+    await _applyCornerRegion(0);
+  }
+
+  /// Cuts the window into a rounded rectangle so the card's rounded corners are
+  /// not surrounded by the raw rectangular window background. Windows only:
+  /// macOS rounds its own windows.
+  Future<void> _applyCornerRegion(double radius) async {
+    if (_host != DesktopHost.windows) return;
+    try {
+      await _appearanceChannel.invokeMethod<bool>('setWindowRegion', {
+        'radius': radius,
+      });
+    } catch (error) {
+      // Cosmetic: an older runner does not know the method, and the card keeps
+      // its own ClipRRect. Never block the mode switch.
+      debugPrint('window region channel failed: $error');
     }
   }
 
@@ -287,10 +357,15 @@ class WindowManagerAdapter implements DesktopWindowAdapter {
     required Size minSize,
     required Size maxSize,
   }) async {
-    // macOS moves a window through performDrag (our drag surface) or the title
-    // bar; isMovable=false blocks both. Windows drags via WS_CAPTION, so the
-    // same call is required there too.
-    await windowManager.setMovable(!locked);
+    // window_manager 0.5.2 implements setMovable on macOS only: the Windows
+    // handler falls through to result->NotImplemented(), so calling it throws
+    // MissingPluginException and aborts the whole shape switch (the app then
+    // never gets its size back, and a widget never gets shaped). Windows drags
+    // a frameless window through our own startDragging() call, which the
+    // controller already refuses while pinned, so skipping it is safe.
+    if (_host == DesktopHost.macos) {
+      await windowManager.setMovable(!locked);
+    }
     // A locked card must not resize either: dropping .resizable removes the
     // macOS edge and the Windows WS_THICKFRAME the resize loop needs.
     await windowManager.setResizable(!locked);
@@ -339,11 +414,18 @@ class NoopDesktopWindowAdapter implements DesktopWindowAdapter {
   bool get supportsNativeGlass => false;
 
   @override
-  Future<void> setWidgetGlass({
+  bool get glassOnByDefault => false;
+
+  @override
+  Future<void> probeGlass() async {}
+
+  @override
+  Future<bool> setWidgetGlass({
     required bool enabled,
     required double frost,
     required bool dark,
-  }) async {}
+    required double tint,
+  }) async => false;
 
   @override
   bool get supportsResize => false;
@@ -361,7 +443,11 @@ class DesktopWidgetController extends ChangeNotifier {
     bool? enabled,
     DesktopHost? host,
   }) : _adapter = adapter ?? adapterForHost(host ?? detectDesktopHost()),
-       _enabled = enabled ?? enabledForHost(host ?? detectDesktopHost());
+       _enabled = enabled ?? enabledForHost(host ?? detectDesktopHost()) {
+    // Default to the platform's own choice before any persisted preference is
+    // read, so a controller used without initialize() still mirrors it.
+    _glassPreferred = _adapter.glassOnByDefault;
+  }
 
   /// Both desktop shells use the same single-window dual-mode implementation.
   /// Mobile keeps the no-op adapter so the feature stays hidden there.
@@ -382,6 +468,10 @@ class DesktopWidgetController extends ChangeNotifier {
   static const widgetSizeKey = 'desktop_widget_size';
   static const pinnedKey = 'desktop_widget_pinned';
   static const opacityKey = 'desktop_widget_opacity';
+
+  /// User preference for the native blurred backdrop. Absent means "whatever
+  /// the platform prefers" (macOS on, Windows off until it is verified).
+  static const glassKey = 'desktop_widget_glass';
 
   /// [widgetOpacity] is the card's *solidness*: 1 means fully opaque, 0 means
   /// the card's own background is gone. The UI slider exposes the inverse
@@ -407,6 +497,10 @@ class DesktopWidgetController extends ChangeNotifier {
   static const maxWidgetSize = Size(720, 560);
   static const defaultAppSize = Size(1100, 760);
 
+  /// Corner radius of the card, in logical pixels. Shared with the window
+  /// region on Windows so both curves line up.
+  static const widgetCornerRadius = 14.0;
+
   final LocalStore _store;
   final DesktopWindowAdapter _adapter;
   final bool _enabled;
@@ -429,9 +523,31 @@ class DesktopWidgetController extends ChangeNotifier {
       minFrost + (maxFrost - minFrost) * widgetTransparency;
 
   /// macOS draws a real frosted backdrop behind the window, so a transparent
-  /// card is genuinely see-through. Elsewhere the card blends with an opaque
-  /// in-app backing instead.
-  bool get supportsNativeGlass => _adapter.supportsNativeGlass;
+  /// card is genuinely see-through. Also true on Windows once the runner's
+  /// acrylic probe succeeded *and* the user turned the effect on.
+  bool get supportsNativeGlass =>
+      _adapter.supportsNativeGlass && _glassPreferred;
+
+  /// Whether the platform offers a native backdrop at all. The settings entry
+  /// for it only shows when this is true.
+  bool get canOfferGlass => _adapter.supportsNativeGlass;
+
+  /// Mirrors [DesktopWindowAdapter.glassOnByDefault] until the user decides.
+  bool _glassPreferred = false;
+
+  /// Windows tint alpha: thin glass at 100% transparency, denser smoke when the
+  /// card is solid. See docs/Windows毛玻璃方案.md §4.
+  double get widgetTintAlpha => 0.28 + 0.52 * widgetOpacity;
+
+  /// Turns the native backdrop on/off and persists the choice. On macOS this
+  /// toggles the frosted material; on Windows it toggles the acrylic one.
+  Future<void> setNativeGlass(bool value) async {
+    if (!_adapter.supportsNativeGlass || _glassPreferred == value) return;
+    _glassPreferred = value;
+    notifyListeners();
+    await _store.putMeta(glassKey, value ? '1' : '0');
+    await syncGlass();
+  }
 
   /// 玻璃外观。默认深色烟熏：浅色材质在深色壁纸上是一块乳白板，暗色材质
   /// 才能把壁纸颜色「透」出来，同时细节仍然被模糊掉。
@@ -455,6 +571,10 @@ class DesktopWidgetController extends ChangeNotifier {
     isWidgetMode = (await _store.metaValue(modeKey)) == '1';
     isPinned = (await _store.metaValue(pinnedKey)) == '1';
     widgetOpacity = _readOpacity(await _store.metaValue(opacityKey));
+    final glassRaw = await _store.metaValue(glassKey);
+    _glassPreferred = glassRaw == null
+        ? _adapter.glassOnByDefault
+        : glassRaw == '1';
     notifyListeners();
   }
 
@@ -475,22 +595,30 @@ class DesktopWidgetController extends ChangeNotifier {
     await syncGlass();
   }
 
-  /// Pushes the frosted-backdrop state to the runner. [dark] picks the vibrancy
+  /// Pushes the backdrop state to the runner. [dark] picks the vibrancy
   /// material (dark smoked glass vs light milky glass); the card theme follows
-  /// the same choice so text keeps contrast.
+  /// the same choice so text keeps contrast. On Windows the slider drives
+  /// [widgetTintAlpha] instead of the (macOS-only) frost value.
   Future<void> syncGlass({bool? dark}) async {
     if (!_enabled) return;
     if (dark != null) _dark = dark;
+    if (!canOfferGlass) return;
+    final capableBefore = canOfferGlass;
     try {
       await _adapter.setWidgetGlass(
-        enabled: isWidgetMode,
+        enabled: isWidgetMode && _glassPreferred,
         frost: widgetFrost,
         dark: _dark,
+        tint: widgetTintAlpha,
       );
     } catch (error) {
       // Cosmetic only: never let a window call block a mode switch.
       debugPrint('desktop widget glass failed: $error');
     }
+    // A failing native enable() drops the capability (Windows acrylic can be
+    // refused by DWM). Tell the tree so the card falls back to its opaque
+    // backing instead of painting white text over a black window.
+    if (canOfferGlass != capableBefore) notifyListeners();
   }
 
   /// One-shot setter for non-interactive callers (settings, tests).
@@ -502,6 +630,11 @@ class DesktopWidgetController extends ChangeNotifier {
   /// Must be called after the first frame, when the native window exists.
   Future<void> applyWindowStateAfterFirstFrame() async {
     if (!_enabled) return;
+    // Probe before shaping: the runner knows whether acrylic is usable, and the
+    // card's theme (dark smoke vs light panel) depends on the answer.
+    final capableBefore = canOfferGlass;
+    await _adapter.probeGlass();
+    if (canOfferGlass != capableBefore) notifyListeners();
     try {
       await _adapter.ensureInitialized();
       await _adapter.ensureReady();
@@ -668,6 +801,13 @@ class DesktopWidgetController extends ChangeNotifier {
     if (isWidgetMode) {
       minSize = minWidgetSize;
       maxSize = maxWidgetSize;
+      // A remembered card spot can point at a monitor that is gone (unplugged,
+      // rearranged, or a virtual display driver). The card also hides its
+      // taskbar button, so a window placed off-screen has no way back and the
+      // mode switch looks like "nothing happened". Pull it into the visible
+      // work area of the display that currently holds the window.
+      final area = await _adapter.getWorkArea();
+      if (area != null) target = fitInside(size, area, preferred: target);
     }
     await _adapter.apply(
       DesktopWindowStyle(
@@ -676,6 +816,9 @@ class DesktopWidgetController extends ChangeNotifier {
         position: target,
         minSize: minSize,
         maxSize: maxSize,
+        // Matches the card's ClipRRect radius so the window edge and the card
+        // outline sit on the same curve.
+        cornerRadius: isWidgetMode ? widgetCornerRadius : 0,
       ),
     );
   }

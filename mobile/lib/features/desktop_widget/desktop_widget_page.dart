@@ -31,6 +31,11 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
   /// write after the drag settles.
   Timer? _resizePersistDebounce;
 
+  /// Mirrors DesktopWidgetController.widgetCornerRadius: the window region on
+  /// Windows is cut with the same value, otherwise the card's corners and the
+  /// window edge would disagree by a pixel or two.
+  static const _cardRadius = DesktopWidgetController.widgetCornerRadius;
+
   static const _sections = ['任务', '习惯', '倒数', '专注'];
   static const _icons = [
     Icons.checklist_rounded,
@@ -97,13 +102,18 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
-    // macOS 的窗口背后是真实的磨砂玻璃，卡片能真透过去；Windows 没有这层
-    // 原生背景，只能靠应用内的不透明背板托住文字。
+    // macOS 的窗口背后是真实的磨砂玻璃，Windows 开启磨砂后是 acrylic；
+    // 都没有时只能靠应用内的不透明背板托住文字。
     final glassy = mode.supportsNativeGlass;
     // 有磨砂时色块只留一点品牌色（否则等于在玻璃上又糊了一层），没有磨砂
     // 时保持原来的浓度。
     final tint = glassy ? 0.45 : 1.0;
     final minBorder = glassy ? 0.24 : 0.14;
+    // 没有原生玻璃时内容下沉要克制：之前 100% 透明度掉到 0.40，浅底上就是
+    // 一片灰字，读起来像残影。保 0.72 的底，通透感交给背板色块和边框表达。
+    final contentOpacity = glassy
+        ? 0.80 + 0.20 * mode.widgetOpacity
+        : 0.72 + 0.28 * mode.widgetOpacity;
 
     return Material(
       // 磨砂玻璃平台：根层必须真透明，否则 Flutter 会把原生模糊整个盖住，
@@ -158,12 +168,12 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
             onPanStart: (_) => mode.startDragging(),
             behavior: HitTestBehavior.opaque,
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(_cardRadius),
               child: Container(
                 key: const ValueKey('desktop-widget-card'),
                 decoration: BoxDecoration(
                   color: scheme.surface.withValues(alpha: mode.widgetOpacity),
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(_cardRadius),
                   border: Border.all(
                     // Keep the rounded outline visible even at 100%
                     // transparency, otherwise the card loses its shape — but
@@ -182,12 +192,7 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
                 clipBehavior: Clip.antiAlias,
                 child: Opacity(
                   key: const ValueKey('desktop-widget-content'),
-                  // 有真磨砂时，文字浮在模糊的桌面光斑上，必须保持足够实
-                  // 才读得清，透明度只轻微带动内容；没有磨砂时内容要靠
-                  // 下沉来表达通透，否则文字满不透明看起来仍是实心面板。
-                  opacity: glassy
-                      ? 0.80 + 0.20 * mode.widgetOpacity
-                      : 0.40 + 0.60 * mode.widgetOpacity,
+                  opacity: contentOpacity,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -206,6 +211,25 @@ class _DesktopWidgetPageState extends State<DesktopWidgetPage>
                               style: Theme.of(context).textTheme.labelLarge,
                             ),
                             const Spacer(),
+                            if (mode.canOfferGlass)
+                              IconButton(
+                                tooltip: mode.supportsNativeGlass
+                                    ? '关闭窗口磨砂'
+                                    : '开启窗口磨砂（透出桌面壁纸）',
+                                icon: Icon(
+                                  mode.supportsNativeGlass
+                                      ? Icons.blur_on
+                                      : Icons.blur_off,
+                                  size: 16,
+                                  color: mode.supportsNativeGlass
+                                      ? scheme.primary
+                                      : null,
+                                ),
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () => mode.setNativeGlass(
+                                  !mode.supportsNativeGlass,
+                                ),
+                              ),
                             IconButton(
                               tooltip: _showOpacity ? '收起透明度' : '卡片透明度',
                               icon: Icon(
